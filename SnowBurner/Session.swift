@@ -1,0 +1,393 @@
+import AVFoundation
+import SwiftUI
+import UIKit
+
+struct Sample: Identifiable {
+    let t: Int, cpu: Double, gpu: Double, ane: Double
+    var id: Int { t }
+}
+
+/// One finished (or cut off) run, read back from its CSV file.
+struct Record: Identifiable {
+    let url: URL, title: String, detail: String, cutOff: Bool
+    var id: URL { url }
+}
+
+@MainActor
+final class Session: ObservableObject {
+    @AppStorage("cpu") var useCPU = true
+    @AppStorage("gpu") var useGPU = true
+    @AppStorage("ane") var useANE = true
+    @AppStorage("extra") var useExtra = true // full screen, flash LED, camera and video encoder
+    @AppStorage("torch") var useTorch = true
+    @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, recharge to 40 %, repeat
+    @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
+    @AppStorage("plugType") var plugType = 0 // 0 none, 1 generic HTTP, 2 Tuya cloud
+    @AppStorage("plugOff") var plugOff = "" // generic smart-plug URLs that cut and restore the charger
+    @AppStorage("plugOn") var plugOn = ""
+    @AppStorage("tuyaId") var tuyaId = ""
+    @AppStorage("tuyaSecret") var tuyaSecret = ""
+    @AppStorage("tuyaDevice") var tuyaDevice = ""
+    @AppStorage("tuyaRegion") var tuyaRegion = TuyaCloud.Region.cn.rawValue
+    @AppStorage("tuyaSwitch") var tuyaSwitch = "switch_1"
+    @AppStorage("threads") var threads = ProcessInfo.processInfo.activeProcessorCount
+    @AppStorage("minutes") var minutes = 10 // 0 = never stop automatically
+    @AppStorage("capacityWh") var capacityText = ""
+    @Published var outdoor = ""
+
+    @Published private(set) var running = false
+    @Published private(set) var shownSeconds = 0 // time left, or time elapsed when there is no limit
+    @Published private(set) var saved = 0
+    @Published private(set) var cpu = 0.0
+    @Published private(set) var gpu = 0.0
+    @Published private(set) var ane = 0.0
+    @Published private(set) var cpuNote = ""
+    @Published private(set) var gpuNote = ""
+    @Published private(set) var aneNote = ""
+    @Published private(set) var extraNote = ""
+    @Published private(set) var battery = -1
+    @Published private(set) var thermal = ProcessInfo.ThermalState.nominal
+    @Published private(set) var lowPower = false
+    @Published private(set) var power = PowerEstimate(capacityWh: 0)
+    @Published private(set) var message = ""
+    @Published private(set) var samples: [Sample] = []
+    @Published private(set) var records: [Record] = []
+    @Published private(set) var stage = "" // burn-in phase, shown on screen
+    @Published private(set) var warning = "" // burn-in problem that does not stop the run
+    @Published private(set) var cycles = 0
+
+    static let agingHigh = 90, agingLow = 10, agingResume = 40
+
+    private enum Phase { case charging(to: Int), burning, cooling }
+    private var phase = Phase.burning
+    private var mark = (t: 0, level: -1) // charging: highest level and when; burning: lowest level and when
+    private var lowestInBurn = 100, cutCheckAt: Int?, plugIsOff = false
+
+    private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
+    private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
+    private var began = Date(), limit = 0, lastSample = 0, timer: Timer?
+
+    private static let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+
+    init() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        readDevice()
+        loadRecords()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    var modeName: String {
+        let parts = [useCPU ? "CPU" : nil, useGPU ? "GPU" : nil, useANE ? "神经引擎" : nil, useExtra ? "外设" : nil].compactMap { $0 }
+        let name = parts.isEmpty ? "对照组" : parts.joined(separator: " + ")
+        return aging ? "老化 " + name : name
+    }
+
+    var plugConfigured: Bool {
+        switch plugType {
+        case 1: Self.url(plugOff) != nil
+        case 2: !tuyaId.isEmpty && !tuyaSecret.isEmpty && !tuyaDevice.isEmpty
+        default: false
+        }
+    }
+
+    func start() {
+        guard !running else { return }
+        readDevice()
+        began = Date(); limit = aging ? agingHours * 3600 : minutes * 60; shownSeconds = limit; lastSample = 0; saved = 0
+        samples = []; message = ""; warning = ""; stage = ""; cycles = 0; cutCheckAt = nil
+        power = newEstimate()
+        openFile()
+        running = true
+        if aging {
+            if battery >= Self.agingHigh { enterBurning(0, "开始时电量 \(battery)%") }
+            else { enterCharging(0, to: Self.agingHigh, "开始时电量 \(battery)%") }
+        } else { startLoads() }
+        loadRecords()
+    }
+
+    private func newEstimate() -> PowerEstimate {
+        PowerEstimate(capacityWh: capacityText.isEmpty ? Battery.specWh ?? 0 : PowerEstimate.capacity(from: capacityText))
+    }
+
+    private func startLoads() {
+        guard flag == nil else { return }
+        let flag = RunFlag()
+        self.flag = flag
+        [cpuMeter, gpuMeter, aneMeter].forEach { $0.reset() }
+        if useCPU { CPULoad.start(threads: threads, flag: flag, meter: cpuMeter) }
+        if useGPU {
+            do {
+                let load = try GPULoad(flag: flag, meter: gpuMeter)
+                gpuLoad = load
+                load.start()
+            } catch { gpuMeter.message = "启动失败：\(error.localizedDescription)" }
+        }
+        if useANE {
+            if let url = Bundle.main.url(forResource: "Burn", withExtension: "mlmodelc") {
+                ANELoad.start(model: url, flag: flag, meter: aneMeter)
+            } else { aneMeter.message = "安装包里缺少模型" }
+        }
+        if useExtra {
+            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { AVCaptureDevice.requestAccess(for: .video) { _ in } }
+            let load = ExtraLoad(torch: useTorch)
+            extra = load
+            // After the CPU threads have joined: one more step up in current, not all at once.
+            let delay = useCPU ? Double(threads) * 0.5 + 2 : 1
+            extraNote = "\(Int(delay)) 秒后启动"
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1e9))
+                guard let self, self.extra === load else { return }
+                load.start()
+            }
+        }
+    }
+
+    private func stopLoads() {
+        flag?.stop(); flag = nil; gpuLoad = nil
+        extra?.stop(); extra = nil; extraNote = ""
+        cpu = 0; gpu = 0; ane = 0; cpuNote = ""; gpuNote = ""; aneNote = ""
+    }
+
+    func stop(_ reason: String) {
+        guard running else { return }
+        stopLoads()
+        if plugIsOff { plug(on: true) } // never leave the phone cut off from its charger
+        running = false
+        let ending = aging ? "\(reason)（老化 \(cycles) 轮）" : reason
+        write("# end,\(Int(Date().timeIntervalSince(began))),\(battery),\(ending),\(wattsField)")
+        try? file?.close(); file = nil
+        stage = ""
+        message = ending
+        loadRecords()
+    }
+
+    // MARK: Burn-in cycle
+
+    private func enterBurning(_ t: Int, _ why: String) {
+        cycles += 1
+        phase = .burning
+        mark = (t, battery); lowestInBurn = battery
+        power = newEstimate()
+        stage = "第 \(cycles) 轮放电：满载跑到 \(Self.agingLow)% 以下"
+        event(t, "第 \(cycles) 轮放电开始，\(why)")
+        if plugConfigured { plug(on: false); cutCheckAt = t + 90 }
+        startLoads()
+    }
+
+    private func enterCharging(_ t: Int, to target: Int, _ why: String) {
+        stopLoads()
+        phase = .charging(to: target)
+        mark = (t, battery); cutCheckAt = nil
+        stage = "充电到 \(target)%，负载已停"
+        event(t, "停负载充电到 \(target)%，\(why)")
+        if plugConfigured { plug(on: true) }
+    }
+
+    private func steer(_ t: Int) {
+        let level = battery
+        if let at = cutCheckAt, t >= at {
+            cutCheckAt = nil
+            if pluggedIn {
+                warning = "智能插座断电后手机仍在充电，暂停不了充电，继续边充边跑。"
+                event(t, "断电没生效，继续边充边跑")
+            }
+        }
+        guard level >= 0 else { return }
+        switch phase {
+        case .charging(let target):
+            if level >= target { enterBurning(t, "电量到 \(level)%"); return }
+            if level > mark.level { mark = (t, level) }
+            stage = pluggedIn ? "充电到 \(target)%（现在 \(level)%），负载已停" : "请接上充电器：要充到 \(target)%（现在 \(level)%）"
+            // An 80 % charge limit or Optimized Battery Charging holds the level below 90 % indefinitely.
+            if target == Self.agingHigh, level >= 75, t - mark.t >= 1800 {
+                warning = "电量停在 \(level)% 半小时不涨，可能开了充电上限或优化电池充电，已直接开跑。"
+                enterBurning(t, "电量停在 \(level)% 不涨")
+            }
+        case .burning:
+            if level < Self.agingLow { enterCharging(t, to: Self.agingResume, "电量降到 \(level)%"); return }
+            if level < mark.level { mark = (t, level) }
+            lowestInBurn = min(lowestInBurn, level)
+            if level >= lowestInBurn + 3 || t - mark.t >= 3600 {
+                let text = "满载时电量不降反升或一小时没掉，充电比耗电快。换功率小的充电头（如 5W），或配智能插座自动断电。"
+                if warning != text { warning = text; event(t, "充电比耗电快，电量 \(level)%") }
+            }
+            if thermal == .critical {
+                stopLoads()
+                phase = .cooling
+                stage = "过热到「临界」，负载暂停，降到「偏热」再继续"
+                event(t, "过热暂停")
+            }
+        case .cooling:
+            if level < Self.agingLow { enterCharging(t, to: Self.agingResume, "电量降到 \(level)%"); return }
+            if thermal.rawValue <= ProcessInfo.ThermalState.fair.rawValue {
+                phase = .burning
+                stage = "第 \(cycles) 轮放电：满载跑到 \(Self.agingLow)% 以下"
+                event(t, "降温完成，继续放电")
+                startLoads()
+            }
+        }
+    }
+
+    private static func url(_ text: String) -> URL? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
+    }
+
+    /// Switches the plug. Three tries; charging is checked separately, so a success here is not assumed.
+    private func plug(on: Bool) {
+        let what = on ? "通电" : "断电"
+        switch plugType {
+        case 1:
+            guard let url = Self.url(on ? plugOn : plugOff) else {
+                if on && plugIsOff { warning = "没填通电网址，插座可能还断着电，请手动恢复。" }
+                return
+            }
+            plugIsOff = !on
+            Task { [weak self] in
+                for attempt in 1...3 {
+                    if let (_, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 10)),
+                       let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) { return }
+                    if attempt < 3 { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                }
+                await self?.plugFailed(what)
+            }
+        case 2:
+            guard let region = TuyaCloud.Region(rawValue: tuyaRegion) else { return }
+            let tuya = TuyaCloud(clientId: tuyaId.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 secret: tuyaSecret.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 deviceId: tuyaDevice.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 host: region.host,
+                                 switchCode: tuyaSwitch.isEmpty ? "switch_1" : tuyaSwitch.trimmingCharacters(in: .whitespaces))
+            plugIsOff = !on
+            Task { [weak self] in
+                for attempt in 1...3 {
+                    do { try await tuya.setSwitch(on); return }
+                    catch {
+                        if attempt == 3 { await self?.plugFailed(what, error.localizedDescription) }
+                        else { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                    }
+                }
+            }
+        default: return
+        }
+    }
+
+    private func plugFailed(_ what: String, _ detail: String = "") {
+        warning = "智能插座\(what)失败。" + (detail.isEmpty ? "检查网址和网络。" : detail)
+        if running { event(Int(Date().timeIntervalSince(began)), "插座\(what)失败：\(detail)") }
+    }
+
+    /// A phase change in the CSV. Starts with "#", so older readers skip it.
+    private func event(_ t: Int, _ text: String) {
+        write("# phase,\(t),\(battery),\(text.replacingOccurrences(of: ",", with: "，"))")
+    }
+
+    private var wattsField: String { power.watts.map { String(format: "%.1f", $0) } ?? "" }
+    private var pluggedIn: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
+
+    private func readDevice() {
+        let level = UIDevice.current.batteryLevel
+        battery = level < 0 ? -1 : Int((level * 100).rounded())
+        thermal = ProcessInfo.processInfo.thermalState
+        lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    private func tick() {
+        readDevice()
+        guard running else { return }
+        let t = Int(Date().timeIntervalSince(began))
+        power.add(t: t, level: battery, pluggedIn: pluggedIn)
+        shownSeconds = limit > 0 ? max(0, limit - t) : t
+        if flag != nil { cpu = cpuMeter.take(); gpu = gpuMeter.take(); ane = aneMeter.take() }
+        if let note = extra?.take() { extraNote = note }
+        cpuNote = cpuMeter.message; gpuNote = gpuMeter.message; aneNote = aneMeter.message
+        if t - lastSample >= 5 {
+            lastSample = t
+            saved += 1
+            samples.append(Sample(t: t, cpu: cpu, gpu: gpu, ane: ane))
+            if samples.count > 720 { samples.removeFirst() } // the chart shows the last hour; the file keeps all
+            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField)
+        }
+        if limit > 0, t >= limit { stop("到时自动停止"); return }
+        if aging { steer(t) }
+        else if thermal == .critical { stop("过热，已自动停止") }
+    }
+
+    // MARK: Files. Each line is forced to disk, so a sudden shutdown costs at most five seconds.
+
+    private func openFile() {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let url = Self.folder.appendingPathComponent("\(f.string(from: began)).csv")
+        FileManager.default.createFile(atPath: url.path, contents: Data([0xEF, 0xBB, 0xBF]))
+        file = try? FileHandle(forWritingTo: url)
+        _ = try? file?.seekToEnd()
+        if file == nil { message = "无法写入记录文件" }
+        let degrees = outdoor.replacingOccurrences(of: ",", with: ".")
+        write("# start,\(modeName),\(useCPU ? threads : 0),\(battery),\(degrees),\(power.capacityWh)")
+        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts")
+    }
+
+    private func write(_ line: String) {
+        guard let file else { return }
+        do {
+            try file.write(contentsOf: Data((line + "\n").utf8))
+            try file.synchronize()
+        } catch { message = "记录写入失败：\(error.localizedDescription)" }
+    }
+
+    func loadRecords() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? []
+        records = files.filter { $0.pathExtension == "csv" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            .compactMap(read)
+        if running { records = Array(records.dropFirst()) } // the open file is the live run, shown above
+    }
+
+    private func read(_ url: URL) -> Record? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let lines = text.replacingOccurrences(of: "\u{FEFF}", with: "").split(separator: "\n")
+            .map { $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init) }
+        guard let head = lines.first, head.count >= 5, head[0] == "# start" else { return nil }
+        let data = lines.filter { $0.count >= 6 && // files from before 1.6 have no watts column
+            Int($0[0]) != nil }
+        let end = lines.last.flatMap { $0[0] == "# end" && $0.count >= 4 ? $0 : nil }
+        let cycles = lines.filter { $0[0] == "# phase" && $0.count >= 4 && $0[3].contains("放电开始") }.count
+        let seconds = Int(end?[1] ?? data.last?[0] ?? "0") ?? 0
+        let last = end?[2] ?? data.last?[1] ?? head[3]
+        let watts = end.map { $0.count > 4 ? $0[4] : "" } ?? data.last.map { $0.count > 6 ? $0[6] : "" } ?? ""
+        let hottest = ["临界", "严重", "偏热", "正常"].first { state in data.contains { $0[2] == state } }
+        let detail = [url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".", with: ":"),
+                      head[4].isEmpty ? nil : "\(head[4])°C", "电量 \(head[3])% → \(last)%",
+                      watts.isEmpty ? nil : "平均功耗约 \(watts) W",
+                      hottest.map { "最高发热 \($0)" }, cycles > 0 && end == nil ? "老化 \(cycles) 轮" : nil,
+                      end?[3] ?? "意外中断（关机或 App 被关闭）"]
+            .compactMap { $0 }.joined(separator: " · ")
+        return Record(url: url, title: "\(head[1]) · \(clock(seconds))", detail: detail, cutOff: end == nil)
+    }
+
+    func delete(_ record: Record) {
+        try? FileManager.default.removeItem(at: record.url)
+        loadRecords()
+    }
+}
+
+func clock(_ seconds: Int) -> String {
+    seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
+        : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+extension ProcessInfo.ThermalState {
+    var label: String {
+        switch self {
+        case .nominal: "正常"
+        case .fair: "偏热"
+        case .serious: "严重"
+        case .critical: "临界"
+        @unknown default: "未知"
+        }
+    }
+}

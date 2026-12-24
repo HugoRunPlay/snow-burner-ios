@@ -359,6 +359,12 @@ struct ContentView: View {
                 Text("无限期").tag(0)
             }
         }
+        Toggle("过热到临界时暂停降温", isOn: $s.agingHeatPause)
+        Text(s.agingHeatPause
+             ? "开：到「临界」停负载降温，降到临界以下约 1 分钟后继续。适合无人值守保命，但设备会一热就歇，测不出持续稳定性。"
+             : "关（默认，持续压测）：不为发热停手，一直满载，由芯片自己热降频（记在 CSV 的 thermal_throttling 列）。GFLOPS 随时间的曲线就是稳定性数据。设备会长时间高温——放通风不可燃台面，极端时 iOS 可能弹降温提示把测试中断。")
+            .font(.footnote).foregroundStyle(s.agingHeatPause ? Color.soft : Color.hot)
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: 8) {
             Text("充电控制（可选）").font(.subheadline.bold())
             Picker("插座类型", selection: $s.plugType) {
@@ -436,7 +442,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("测试前").font(.title3.bold()).padding(.top, 8)
             Text("满载会增大电流，冷透的电池可能因此直接关机。另带一部能打电话的手机。")
-            Text(s.aging ? "老化测试会长时间边充边跑：放在通风、不可燃的台面上，别盖东西，有人能看到。过热到「临界」会暂停负载，降温后继续。"
+            Text(s.aging ? "老化测试会长时间边充边跑：放在通风、不可燃的台面上，别盖东西，有人能看到。默认持续满载不停（靠芯片自己热降频）；要无人值守保命就在上面开「过热暂停」。"
                  : "发热到「临界」会自动停止。烫手就手动停，不要捂在衣服里跑，也不要边充电边跑。")
             Text("关闭低电量模式，否则系统会限制负载。")
         }

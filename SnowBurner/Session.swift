@@ -22,6 +22,7 @@ final class Session: ObservableObject {
     @AppStorage("torch") var useTorch = true
     @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, recharge to 40 %, repeat
     @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
+    @AppStorage("agingHeatPause") var agingHeatPause = false // off = sustained max stress; on = pause at 临界 and resume cooled (safer for unattended)
     @AppStorage("plugType") var plugType = 0 // 0 none, 1 generic HTTP, 2 Tuya cloud
     @AppStorage("plugOff") var plugOff = "" // generic smart-plug URLs that cut and restore the charger
     @AppStorage("plugOn") var plugOn = ""
@@ -63,7 +64,7 @@ final class Session: ObservableObject {
     private enum Phase { case charging(to: Int), burning, cooling }
     private var phase = Phase.burning
     private var mark = (t: 0, level: -1) // charging: highest level and when; burning: lowest level and when
-    private var lowestInBurn = 100, cutCheckAt: Int?, plugIsOff = false
+    private var lowestInBurn = 100, cutCheckAt: Int?, plugIsOff = false, coolStart = 0
 
     private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
     private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
@@ -219,15 +220,20 @@ final class Session: ObservableObject {
                 let text = "满载时电量不降反升或一小时没掉，充电比耗电快。换功率小的充电头（如 5W），或配智能插座自动断电。"
                 if warning != text { warning = text; event(t, "充电比耗电快，电量 \(level)%") }
             }
-            if thermal == .critical {
+            // Sustained stress by default: do not back off for heat, let the SoC throttle itself (logged
+            // in the throttling column). Only the opt-in "pause" policy stops loads at 临界 to cool.
+            if agingHeatPause, thermal == .critical {
                 stopLoads()
                 phase = .cooling
-                stage = "过热到「临界」，负载暂停，降到「偏热」再继续"
+                coolStart = t
+                stage = "过热到「临界」，负载暂停降温，降到临界以下并至少 1 分钟后继续"
                 event(t, "过热暂停")
             }
         case .cooling:
             if level < Self.agingLow { enterCharging(t, to: Self.agingResume, "电量降到 \(level)%"); return }
-            if thermal.rawValue <= ProcessInfo.ThermalState.fair.rawValue {
+            // Resume as soon as it drops out of 临界 (after a short floor), not only when fully cool, so
+            // the paused policy still spends most of its time under load rather than idling.
+            if thermal.rawValue < ProcessInfo.ThermalState.critical.rawValue, t - coolStart >= 60 {
                 phase = .burning
                 stage = "第 \(cycles) 轮放电：满载跑到 \(Self.agingLow)% 以下"
                 event(t, "降温完成，继续放电")

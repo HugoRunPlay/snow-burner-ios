@@ -149,6 +149,12 @@ struct ContentView: View {
     private var stage: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("发热 \(s.thermal.label) · 电量 \(s.battery < 0 ? "未知" : "\(s.battery)%")").font(.headline)
+            if let line = s.health.line {
+                Text("电池 \(line)").font(.subheadline).foregroundStyle(Color.blue2)
+            } else {
+                Text("电池健康度读不到：当前安装方式被系统沙盒限制，需用 TrollStore 等带权限的方式安装。")
+                    .font(.footnote).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            }
             Text(bench.running ? clock(bench.shownSeconds) : s.running ? clock(s.shownSeconds) : idleTime)
                 .font(.system(size: 92, weight: .bold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5)

@@ -55,6 +55,8 @@ final class Session: ObservableObject {
     @Published private(set) var stage = "" // burn-in phase, shown on screen
     @Published private(set) var warning = "" // burn-in problem that does not stop the run
     @Published private(set) var cycles = 0
+    @Published private(set) var health = BatteryHealth.Reading() // real wear, empty if the sandbox blocks it
+    private var startHealth = BatteryHealth.Reading()
 
     static let agingHigh = 90, agingLow = 10, agingResume = 40
 
@@ -65,13 +67,14 @@ final class Session: ObservableObject {
 
     private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
     private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
-    private var began = Date(), limit = 0, lastSample = 0, timer: Timer?
+    private var began = Date(), limit = 0, lastSample = 0, timer: Timer?, healthTick = 0
 
     private static let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
     init() {
         UIDevice.current.isBatteryMonitoringEnabled = true
         readDevice()
+        health = BatteryHealth.read()
         loadRecords()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
@@ -95,6 +98,7 @@ final class Session: ObservableObject {
     func start() {
         guard !running else { return }
         readDevice()
+        health = BatteryHealth.read(); startHealth = health
         began = Date(); limit = aging ? agingHours * 3600 : minutes * 60; shownSeconds = limit; lastSample = 0; saved = 0
         samples = []; message = ""; warning = ""; stage = ""; cycles = 0; cutCheckAt = nil
         power = newEstimate()
@@ -155,7 +159,9 @@ final class Session: ObservableObject {
         stopLoads()
         if plugIsOff { plug(on: true) } // never leave the phone cut off from its charger
         running = false
+        health = BatteryHealth.read()
         let ending = aging ? "\(reason)（老化 \(cycles) 轮）" : reason
+        write("# health_end,\(health.csvFields)")
         write("# end,\(Int(Date().timeIntervalSince(began))),\(battery),\(ending),\(wattsField)")
         try? file?.close(); file = nil
         stage = ""
@@ -297,6 +303,8 @@ final class Session: ObservableObject {
 
     private func tick() {
         readDevice()
+        healthTick += 1
+        if healthTick % 30 == 0 { health = BatteryHealth.read() } // refresh every 30 s, idle or running
         guard running else { return }
         let t = Int(Date().timeIntervalSince(began))
         power.add(t: t, level: battery, pluggedIn: pluggedIn)
@@ -328,6 +336,7 @@ final class Session: ObservableObject {
         if file == nil { message = "无法写入记录文件" }
         let degrees = outdoor.replacingOccurrences(of: ",", with: ".")
         write("# start,\(modeName),\(useCPU ? threads : 0),\(battery),\(degrees),\(power.capacityWh)")
+        write("# health_start,\(startHealth.csvFields)") // health_percent,cycle_count,full_mah,design_mah
         write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts")
     }
 
@@ -356,6 +365,17 @@ final class Session: ObservableObject {
             Int($0[0]) != nil }
         let end = lines.last.flatMap { $0[0] == "# end" && $0.count >= 4 ? $0 : nil }
         let cycles = lines.filter { $0[0] == "# phase" && $0.count >= 4 && $0[3].contains("放电开始") }.count
+        func healthField(_ tag: String, _ col: Int) -> String? {
+            lines.first { $0[0] == tag && $0.count > col && !$0[col].isEmpty }.map { $0[col] }
+        }
+        let healthText: String? = {
+            let h0 = healthField("# health_start", 1), h1 = healthField("# health_end", 1)
+            let c0 = healthField("# health_start", 2), c1 = healthField("# health_end", 2)
+            var parts: [String] = []
+            if let h0 { parts.append(h1 != nil && h1 != h0 ? "健康度 \(h0)%→\(h1!)%" : "健康度 \(h0)%") }
+            if let c0 { parts.append(c1 != nil && c1 != c0 ? "循环 \(c0)→\(c1!) 次" : "循环 \(c0) 次") }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }()
         let seconds = Int(end?[1] ?? data.last?[0] ?? "0") ?? 0
         let last = end?[2] ?? data.last?[1] ?? head[3]
         let watts = end.map { $0.count > 4 ? $0[4] : "" } ?? data.last.map { $0.count > 6 ? $0[6] : "" } ?? ""
@@ -364,7 +384,7 @@ final class Session: ObservableObject {
                       head[4].isEmpty ? nil : "\(head[4])°C", "电量 \(head[3])% → \(last)%",
                       watts.isEmpty ? nil : "平均功耗约 \(watts) W",
                       hottest.map { "最高发热 \($0)" }, cycles > 0 && end == nil ? "老化 \(cycles) 轮" : nil,
-                      end?[3] ?? "意外中断（关机或 App 被关闭）"]
+                      healthText, end?[3] ?? "意外中断（关机或 App 被关闭）"]
             .compactMap { $0 }.joined(separator: " · ")
         return Record(url: url, title: "\(head[1]) · \(clock(seconds))", detail: detail, cutOff: end == nil)
     }

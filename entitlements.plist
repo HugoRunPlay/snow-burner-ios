@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  TrollStore entitlements for reading real battery wear (AppleSmartBattery / SMC / IOReport).
+  Ad-hoc signed into the binary by build-ipa.sh; TrollStore preserves them on install.
+  Deliberately a focused subset: no `no-sandbox`, so the app keeps its own data container
+  (the CSV files and @AppStorage settings keep working). A plain AltStore install strips these
+  (re-signed with its own cert), so battery reading only lights up under TrollStore — by design.
+  Key set verified against the open-source TrollStore app Torrekie/Battman.
+-->
+<plist version="1.0">
+<dict>
+    <key>platform-application</key>
+    <true/>
+
+    <!-- Battery / power source / gas gauge / SMC raw data -->
+    <key>com.apple.private.iokit.batterydata</key>
+    <true/>
+    <key>com.apple.private.powersource-read</key>
+    <true/>
+    <key>com.apple.private.applesmc.user-access</key>
+    <true/>
+    <key>com.apple.gasgauge.user-access-device</key>
+    <true/>
+
+    <!-- Reading IORegistry properties (AppleSmartBattery node) -->
+    <key>com.apple.system.diagnostics.iokit-properties</key>
+    <true/>
+
+    <!-- IOKit user clients needed to open the battery / SMC / IOReport services -->
+    <key>com.apple.security.exception.iokit-user-client-class</key>
+    <array>
+        <string>AppleSmartBatteryManagerUserClient</string>
+        <string>AppleSMCClient</string>
+        <string>IOReportUserClient</string>
+    </array>
+    <key>com.apple.security.iokit-user-client-class</key>
+    <array>
+        <string>AppleSmartBatteryManagerUserClient</string>
+        <string>AppleSMCClient</string>
+        <string>IOReportUserClient</string>
+    </array>
+</dict>
+</plist>

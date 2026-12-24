@@ -42,7 +42,9 @@ final class RunFlag: @unchecked Sendable {
 private func spawn(_ name: String, _ body: @escaping () -> Void) {
     let t = Thread(block: body)
     t.name = name
-    t.qualityOfService = .userInitiated
+    // userInteractive is the top QoS a process can ask for: it biases the scheduler to keep these
+    // threads on the performance cores at their highest clock, so the load is not voluntarily downclocked.
+    t.qualityOfService = .userInteractive
     t.start()
 }
 

@@ -317,7 +317,9 @@ final class Session: ObservableObject {
             saved += 1
             samples.append(Sample(t: t, cpu: cpu, gpu: gpu, ane: ane))
             if samples.count > 720 { samples.removeFirst() } // the chart shows the last hour; the file keeps all
-            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField)
+            // throttling: the SoC starts clocking down to shed heat at .serious; 1 marks that it is.
+            let throttling = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1 : 0
+            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField + ",\(throttling)")
         }
         if limit > 0, t >= limit { stop("到时自动停止"); return }
         if aging { steer(t) }
@@ -337,7 +339,7 @@ final class Session: ObservableObject {
         let degrees = outdoor.replacingOccurrences(of: ",", with: ".")
         write("# start,\(modeName),\(useCPU ? threads : 0),\(battery),\(degrees),\(power.capacityWh)")
         write("# health_start,\(startHealth.csvFields)") // health_percent,cycle_count,full_mah,design_mah
-        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts")
+        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts,thermal_throttling")
     }
 
     private func write(_ line: String) {
@@ -380,10 +382,12 @@ final class Session: ObservableObject {
         let last = end?[2] ?? data.last?[1] ?? head[3]
         let watts = end.map { $0.count > 4 ? $0[4] : "" } ?? data.last.map { $0.count > 6 ? $0[6] : "" } ?? ""
         let hottest = ["临界", "严重", "偏热", "正常"].first { state in data.contains { $0[2] == state } }
+        let throttled = data.filter { $0.count > 7 && $0[7] == "1" }.count * 5 // seconds spent thermally throttled
         let detail = [url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".", with: ":"),
                       head[4].isEmpty ? nil : "\(head[4])°C", "电量 \(head[3])% → \(last)%",
                       watts.isEmpty ? nil : "平均功耗约 \(watts) W",
-                      hottest.map { "最高发热 \($0)" }, cycles > 0 && end == nil ? "老化 \(cycles) 轮" : nil,
+                      hottest.map { "最高发热 \($0)" }, throttled > 0 ? "热降频 \(clock(throttled))" : nil,
+                      cycles > 0 && end == nil ? "老化 \(cycles) 轮" : nil,
                       healthText, end?[3] ?? "意外中断（关机或 App 被关闭）"]
             .compactMap { $0 }.joined(separator: " · ")
         return Record(url: url, title: "\(head[1]) · \(clock(seconds))", detail: detail, cutOff: end == nil)

@@ -1,4 +1,5 @@
 import Combine
+import QuartzCore
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
@@ -22,6 +23,7 @@ struct ContentView: View {
     @StateObject private var s = Session()
     @StateObject private var bench = Benchmark()
     @State private var showScene = false
+    @State private var rateLock = FrameRateLock()
     @State private var lastTouch = Date()
     private let clockTick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @Environment(\.scenePhase) private var phase
@@ -39,6 +41,7 @@ struct ContentView: View {
         .persistentSystemOverlays(showScene && busy ? .hidden : .automatic)
         .onChange(of: busy) { _, now in
             UIApplication.shared.isIdleTimerDisabled = now
+            now ? rateLock.start() : rateLock.stop()
             lastTouch = Date()
             withAnimation { showScene = now }
         }
@@ -453,6 +456,27 @@ private struct TrendLine: Shape {
         }
         return p
     }
+}
+
+/// Pins the display to its highest refresh rate (120 Hz on ProMotion) while a run is on, as one more
+/// steady power draw. An active CADisplayLink asking for the top rate is what the system acts on; the
+/// per-frame callback does nothing, so the 30 fps scene redraw — and the benchmark FLOPS — are untouched.
+@MainActor
+final class FrameRateLock {
+    private var link: CADisplayLink?
+    private var maxFPS: Float {
+        Float(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60)
+    }
+    func start() {
+        guard link == nil else { return }
+        let fps = maxFPS
+        let l = CADisplayLink(target: self, selector: #selector(step))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+    func stop() { link?.invalidate(); link = nil }
+    @objc private func step(_ link: CADisplayLink) {} // its presence, not its work, holds the rate
 }
 
 /// Reports every touch in the window without ever claiming it, so it cannot get in the way of scrolling.

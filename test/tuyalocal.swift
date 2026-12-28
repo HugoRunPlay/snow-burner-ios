@@ -1,6 +1,6 @@
 // Runs the app's real Tuya LAN code against a plug on this Mac's network:
 // swiftc -O -wmo -parse-as-library SnowBurner/TuyaLocal.swift test/tuyalocal.swift -o build/tuyalocal
-// build/tuyalocal <local_key> [wrong_cached_ip] [cycle]   ("cycle" switches off, then back on)
+// build/tuyalocal <local_key> [wrong_cached_ip] [cycle] [power]   (cycle: off then on; power: watch wall power follow the relay)
 import Foundation
 
 @main struct T {
@@ -26,6 +26,24 @@ import Foundation
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             await step("status") { let s = try await plug.status(at: ip); return "on=\(s.on)" }
             await step("on") { let s = try await plug.set(true, at: ip); return "on=\(s.on)" }
+        }
+        if args.contains("power") { // what the app's 10 s poll sees: wall power follows the relay
+            func watch(_ want: (Double) -> Bool, _ label: String) async {
+                let t0 = Date()
+                for _ in 0..<12 {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    if let w = try? await plug.status(at: ip).watts {
+                        print(String(format: "  %4.0fs %.1f W", Date().timeIntervalSince(t0), w))
+                        if want(w) { print(label, "OK"); return }
+                    } else { print("  read failed") }
+                }
+                print(label, "FAIL"); exit(1)
+            }
+            await step("power now") { "\(try await plug.status(at: ip).watts ?? -1) W" }
+            _ = try? await plug.set(false, at: ip)
+            await watch({ $0 < 1 }, "power drops after off")
+            _ = try? await plug.set(true, at: ip)
+            await watch({ $0 > 1 }, "power returns after on")
         }
         print("all passed")
     }

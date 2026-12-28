@@ -67,7 +67,7 @@ struct ContentView: View {
                           rows: [s.useCPU ? ("CPU", "\(Int(s.cpu))") : nil, s.useGPU ? ("GPU", "\(Int(s.gpu))") : nil,
                                  s.useANE ? ("神经引擎", "\(Int(s.ane))") : nil, s.useExtra ? ("外设", s.extraNote) : nil,
                                  ("发热", s.thermal.label), ("电量", s.battery < 0 ? "未知" : "\(s.battery)%"),
-                                 ("平均功耗", s.power.label)].compactMap { $0 },
+                                 ("平均功耗", s.power.label), s.plugType == 3 ? ("插座功率", s.plugWattsLabel) : nil].compactMap { $0 },
                           footer: s.warning.isEmpty ? "轻点屏幕返回控制页，负载不会中断" : s.warning)
             }
         }
@@ -132,6 +132,13 @@ struct ContentView: View {
                 Text("平均功耗（估算）").font(.headline)
                 Spacer()
                 Text(s.power.label).font(.title3.bold()).monospacedDigit()
+            }
+            if s.plugType == 3 {
+                HStack {
+                    Text("插座功率（墙插端）").font(.headline)
+                    Spacer()
+                    Text(s.plugWattsLabel).font(.title3.bold()).monospacedDigit()
+                }
             }
         }
         if s.running || !s.samples.isEmpty { trend }
@@ -426,7 +433,7 @@ struct ContentView: View {
                 if !s.plugTest.isEmpty {
                     Text(s.plugTest).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("不走云、不用付费：手机和插座连同一个 Wi-Fi，直接用涂鸦本地协议（3.5）控制。插座 IP 变了会自动在本网段重新找，只认 Local Key 对得上的那台。Local Key 已预设为实验室那台老化充电插座的，不用填；换插座或插座重置、重新配网后才需要改。第一次点「查找插座」会弹本地网络权限，选允许。开关 DP 单孔插座一般是 1。")
+                Text("不走云、不用付费：手机和插座连同一个 Wi-Fi，直接用涂鸦本地协议（3.5）控制。插座 IP 变了会自动在本网段重新找，只认 Local Key 对得上的那台。Local Key 已预设为实验室那台老化充电插座的，不用填；换插座或插座重置、重新配网后才需要改。第一次点「查找插座」会弹本地网络权限，选允许。开关 DP 单孔插座一般是 1。测试中每 10 秒读一次插座的墙插端功率（含充电头损耗和手机负载，比实际进电池的多），记在 CSV 的 plug_watts 列。")
                     .font(.footnote).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
             if s.plugType != 0 {

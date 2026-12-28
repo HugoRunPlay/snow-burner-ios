@@ -64,6 +64,7 @@ final class Session: ObservableObject {
     @Published private(set) var cycles = 0
     @Published private(set) var plugTest = "" // result of the settings-page plug check
     @Published private(set) var plugTesting = false
+    @Published private(set) var plugWatts: Double? // Tuya LAN: wall-side power the plug measures, nil if unread
     @Published private(set) var health = BatteryHealth.Reading() // real wear, empty if the sandbox blocks it
     private var startHealth = BatteryHealth.Reading()
 
@@ -73,6 +74,8 @@ final class Session: ObservableObject {
     private var phase = Phase.burning
     private var mark = (t: 0, level: -1) // charging: highest level and when; burning: lowest level and when
     private var lowestInBurn = 100, cutCheckAt: Int?, plugIsOff = false, coolStart = 0
+    // The plug takes one LAN connection at a time, so every switch and reading runs on one serial chain.
+    private var plugChain: Task<Void, Never>?, plugPolling = false, lastPlugPoll = -100, plugReadFailing = false
 
     private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
     private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
@@ -111,6 +114,7 @@ final class Session: ObservableObject {
         health = BatteryHealth.read(); startHealth = health
         began = Date(); limit = aging ? agingHours * 3600 : minutes * 60; shownSeconds = limit; lastSample = 0; saved = 0
         samples = []; message = ""; warning = ""; stage = ""; cycles = 0; cutCheckAt = nil
+        plugWatts = nil; lastPlugPoll = -100; plugReadFailing = false
         power = newEstimate()
         openFile()
         running = true
@@ -206,8 +210,13 @@ final class Session: ObservableObject {
         if let at = cutCheckAt, t >= at {
             cutCheckAt = nil
             if pluggedIn {
-                warning = "智能插座断电后手机仍在充电，暂停不了充电，继续边充边跑。"
-                event(t, "断电没生效，继续边充边跑")
+                if plugType == 3, let w = plugWatts, w < 1 {
+                    warning = "插座已断电（\(String(format: "%.1f", w)) W），手机却还在充电：充电器可能没插在这个插座上。继续边充边跑。"
+                    event(t, "插座已断电但手机仍在充电，充电器可能不在这个插座上")
+                } else {
+                    warning = "智能插座断电后手机仍在充电，暂停不了充电，继续边充边跑。"
+                    event(t, "断电没生效，继续边充边跑")
+                }
             }
         }
         guard level >= 0 else { return }
@@ -295,7 +304,7 @@ final class Session: ObservableObject {
         case 3:
             let plug = localPlug
             plugIsOff = !on
-            Task { [weak self] in
+            enqueuePlug { [weak self] in
                 for attempt in 1...3 {
                     do {
                         let ip = try await plug.locate(cached: self?.tuyaIP)
@@ -303,7 +312,7 @@ final class Session: ObservableObject {
                         _ = try await plug.set(on, at: ip)
                         return
                     } catch {
-                        if attempt == 3 { await self?.plugFailed(what, error.localizedDescription) }
+                        if attempt == 3 { self?.plugFailed(what, error.localizedDescription) }
                         else { try? await Task.sleep(nanoseconds: 3_000_000_000) }
                     }
                 }
@@ -322,13 +331,55 @@ final class Session: ObservableObject {
                   dp: tuyaDp.trimmingCharacters(in: .whitespaces).isEmpty ? "1" : tuyaDp.trimmingCharacters(in: .whitespaces))
     }
 
+    private func enqueuePlug(_ op: @escaping @MainActor () async -> Void) {
+        let previous = plugChain
+        plugChain = Task { @MainActor in
+            await previous?.value
+            await op()
+        }
+    }
+
+    /// Reads the plug's power meter every 10 s during a run (its reading lags the relay by ~10 s anyway).
+    private func pollPlug(_ t: Int) {
+        guard plugType == 3, plugConfigured, !plugPolling, t - lastPlugPoll >= 10 else { return }
+        lastPlugPoll = t
+        plugPolling = true
+        let plug = localPlug
+        enqueuePlug { [weak self] in
+            guard let self else { return }
+            defer { self.plugPolling = false }
+            do {
+                var state: TuyaLocal.State
+                if let s = try? await plug.status(at: self.tuyaIP) { state = s } else {
+                    let ip = try await plug.locate(cached: self.tuyaIP)
+                    self.tuyaIP = ip
+                    state = try await plug.status(at: ip)
+                }
+                guard self.running else { return }
+                self.plugWatts = state.watts
+                if self.plugReadFailing { self.plugReadFailing = false; self.event(self.elapsed, "插座读数恢复") }
+            } catch {
+                guard self.running else { return }
+                self.plugWatts = nil
+                if !self.plugReadFailing { self.plugReadFailing = true; self.event(self.elapsed, "读不到插座功率：\(error.localizedDescription)") }
+            }
+        }
+    }
+
+    var plugWattsLabel: String {
+        plugWatts.map { String(format: "%.1f W", $0) } ?? (plugReadFailing ? "读不到" : "等待读数")
+    }
+
+    private var elapsed: Int { Int(Date().timeIntervalSince(began)) }
+    private var plugField: String { plugType == 3 ? plugWatts.map { String(format: "%.1f", $0) } ?? "" : "" }
+
     /// Settings-page check for the Tuya LAN plug: find it and read it, or switch it (nil = read only).
     func testLocalPlug(_ on: Bool?) {
         guard !running, !plugTesting else { return }
         let plug = localPlug
         plugTesting = true
         plugTest = "正在找插座…"
-        Task { [weak self] in
+        enqueuePlug { [weak self] in
             do {
                 let ip = try await plug.locate(cached: self?.tuyaIP)
                 self?.tuyaIP = ip
@@ -378,8 +429,9 @@ final class Session: ObservableObject {
             if samples.count > 720 { samples.removeFirst() } // the chart shows the last hour; the file keeps all
             // throttling: the SoC starts clocking down to shed heat at .serious; 1 marks that it is.
             let throttling = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1 : 0
-            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField + ",\(throttling)")
+            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField + ",\(throttling),\(plugField)")
         }
+        pollPlug(t)
         if limit > 0, t >= limit { stop("到时自动停止"); return }
         if aging { steer(t) }
         else if thermal == .critical { stop("过热，已自动停止") }
@@ -398,7 +450,7 @@ final class Session: ObservableObject {
         let degrees = outdoor.replacingOccurrences(of: ",", with: ".")
         write("# start,\(modeName),\(useCPU ? threads : 0),\(battery),\(degrees),\(power.capacityWh)")
         write("# health_start,\(startHealth.csvFields)") // health_percent,cycle_count,full_mah,design_mah
-        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts,thermal_throttling")
+        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts,thermal_throttling,plug_watts")
     }
 
     private func write(_ line: String) {
@@ -442,10 +494,12 @@ final class Session: ObservableObject {
         let watts = end.map { $0.count > 4 ? $0[4] : "" } ?? data.last.map { $0.count > 6 ? $0[6] : "" } ?? ""
         let hottest = ["临界", "严重", "偏热", "正常"].first { state in data.contains { $0[2] == state } }
         let throttled = data.filter { $0.count > 7 && $0[7] == "1" }.count * 5 // seconds spent thermally throttled
+        let plugPeak = data.compactMap { $0.count > 8 ? Double($0[8]) : nil }.max() // files before 2.6 have no plug column
         let detail = [url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".", with: ":"),
                       head[4].isEmpty ? nil : "\(head[4])°C", "电量 \(head[3])% → \(last)%",
                       watts.isEmpty ? nil : "平均功耗约 \(watts) W",
                       hottest.map { "最高发热 \($0)" }, throttled > 0 ? "热降频 \(clock(throttled))" : nil,
+                      plugPeak.map { String(format: "插座最高 %.1f W", $0) },
                       cycles > 0 && end == nil ? "老化 \(cycles) 轮" : nil,
                       healthText, end?[3] ?? "意外中断（关机或 App 被关闭）"]
             .compactMap { $0 }.joined(separator: " · ")

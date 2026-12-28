@@ -23,7 +23,7 @@ final class Session: ObservableObject {
     @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, recharge to 40 %, repeat
     @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
     @AppStorage("agingHeatPause") var agingHeatPause = false // off = sustained max stress; on = pause at 临界 and resume cooled (safer for unattended)
-    @AppStorage("plugType") var plugType = 0 // 0 none, 1 generic HTTP, 2 Tuya cloud
+    @AppStorage("plugType") var plugType = 0 // 0 none, 1 generic HTTP, 2 Tuya cloud, 3 Tuya LAN
     @AppStorage("plugOff") var plugOff = "" // generic smart-plug URLs that cut and restore the charger
     @AppStorage("plugOn") var plugOn = ""
     @AppStorage("tuyaId") var tuyaId = ""
@@ -31,6 +31,12 @@ final class Session: ObservableObject {
     @AppStorage("tuyaDevice") var tuyaDevice = ""
     @AppStorage("tuyaRegion") var tuyaRegion = TuyaCloud.Region.cn.rawValue
     @AppStorage("tuyaSwitch") var tuyaSwitch = "switch_1"
+    /// Local key of the lab's 「老化充电插座」 (BSD29), preset so it never has to be typed. Changes only if
+    /// the plug is reset or re-paired.
+    static let presetTuyaKey = "(4[/dv[K6A6T'l-o"
+    @AppStorage("tuyaKey") var tuyaKey = Session.presetTuyaKey // Tuya LAN: the plug's 16-character local key
+    @AppStorage("tuyaDp") var tuyaDp = "1"
+    @AppStorage("tuyaIP") var tuyaIP = "192.168.1.208" // last address the plug answered on; rescanned when it moves
     @AppStorage("threads") var threads = ProcessInfo.processInfo.activeProcessorCount
     @AppStorage("minutes") var minutes = 10 // 0 = never stop automatically
     @AppStorage("capacityWh") var capacityText = ""
@@ -56,6 +62,8 @@ final class Session: ObservableObject {
     @Published private(set) var stage = "" // burn-in phase, shown on screen
     @Published private(set) var warning = "" // burn-in problem that does not stop the run
     @Published private(set) var cycles = 0
+    @Published private(set) var plugTest = "" // result of the settings-page plug check
+    @Published private(set) var plugTesting = false
     @Published private(set) var health = BatteryHealth.Reading() // real wear, empty if the sandbox blocks it
     private var startHealth = BatteryHealth.Reading()
 
@@ -92,6 +100,7 @@ final class Session: ObservableObject {
         switch plugType {
         case 1: Self.url(plugOff) != nil
         case 2: !tuyaId.isEmpty && !tuyaSecret.isEmpty && !tuyaDevice.isEmpty
+        case 3: localPlug.localKey.utf8.count == 16
         default: false
         }
     }
@@ -283,7 +292,51 @@ final class Session: ObservableObject {
                     }
                 }
             }
+        case 3:
+            let plug = localPlug
+            plugIsOff = !on
+            Task { [weak self] in
+                for attempt in 1...3 {
+                    do {
+                        let ip = try await plug.locate(cached: self?.tuyaIP)
+                        if self?.tuyaIP != ip { self?.tuyaIP = ip }
+                        _ = try await plug.set(on, at: ip)
+                        return
+                    } catch {
+                        if attempt == 3 { await self?.plugFailed(what, error.localizedDescription) }
+                        else { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                    }
+                }
+            }
         default: return
+        }
+    }
+
+    private var localPlug: TuyaLocal {
+        // Local keys contain ' and " ; iOS smart punctuation may have typed them as curly quotes.
+        let typed = tuyaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = (typed.isEmpty ? Self.presetTuyaKey : typed)
+            .replacingOccurrences(of: "\u{2018}", with: "'").replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "\u{201C}", with: "\"").replacingOccurrences(of: "\u{201D}", with: "\"")
+        return TuyaLocal(localKey: key,
+                  dp: tuyaDp.trimmingCharacters(in: .whitespaces).isEmpty ? "1" : tuyaDp.trimmingCharacters(in: .whitespaces))
+    }
+
+    /// Settings-page check for the Tuya LAN plug: find it and read it, or switch it (nil = read only).
+    func testLocalPlug(_ on: Bool?) {
+        guard !running, !plugTesting else { return }
+        let plug = localPlug
+        plugTesting = true
+        plugTest = "正在找插座…"
+        Task { [weak self] in
+            do {
+                let ip = try await plug.locate(cached: self?.tuyaIP)
+                self?.tuyaIP = ip
+                let s: TuyaLocal.State
+                if let on { s = try await plug.set(on, at: ip) } else { s = try await plug.status(at: ip) }
+                self?.plugTest = "找到了：\(ip)，现在\(s.on ? "通电" : "断电")" + (s.watts.map { String(format: "，%.1f W", $0) } ?? "")
+            } catch { self?.plugTest = error.localizedDescription }
+            self?.plugTesting = false
         }
     }
 

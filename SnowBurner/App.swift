@@ -27,7 +27,7 @@ struct ContentView: View {
     @State private var lastTouch = Date()
     private let clockTick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @Environment(\.scenePhase) private var phase
-    private enum Field { case capacity, outdoor, plugOff, plugOn, tuyaId, tuyaSecret, tuyaDevice, tuyaSwitch }
+    private enum Field { case capacity, outdoor, plugOff, plugOn, tuyaId, tuyaSecret, tuyaDevice, tuyaSwitch, tuyaKey, tuyaDp }
     @FocusState private var typing: Field?
 
     private var busy: Bool { s.running || bench.running }
@@ -371,6 +371,7 @@ struct ContentView: View {
                 Text("不用").tag(0)
                 Text("通用 HTTP").tag(1)
                 Text("涂鸦云").tag(2)
+                Text("涂鸦局域网").tag(3)
             }
             .pickerStyle(.segmented)
             if s.plugType == 1 {
@@ -403,6 +404,29 @@ struct ContentView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($typing, equals: .tuyaSwitch).frame(minHeight: 44)
                 Text("在涂鸦 IoT 平台（iot.tuya.com）建「云开发」项目拿 Access ID / Secret，项目里关联 Smart Life 账号后能看到插座的设备 ID，数据中心选项目所在区。手机和插座不用在同一网络，但测试现场要能上外网。开关 code 多数插座是 switch_1，排插可能是 switch_1 / switch_2。")
+                    .font(.footnote).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            } else if s.plugType == 3 {
+                SecureField("Local Key（已预设，留空也用预设）", text: $s.tuyaKey)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($typing, equals: .tuyaKey).frame(minHeight: 44)
+                HStack {
+                    Text("开关 DP")
+                    Spacer()
+                    TextField("1", text: $s.tuyaDp)
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        .focused($typing, equals: .tuyaDp).frame(width: 80, height: 44)
+                }
+                HStack(spacing: 8) {
+                    Button("查找插座") { typing = nil; s.testLocalPlug(nil) }
+                    Button("断电") { typing = nil; s.testLocalPlug(false) }
+                    Button("通电") { typing = nil; s.testLocalPlug(true) }
+                }
+                .buttonStyle(.bordered).controlSize(.large)
+                .disabled(s.running || s.plugTesting || !s.plugConfigured)
+                if !s.plugTest.isEmpty {
+                    Text(s.plugTest).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("不走云、不用付费：手机和插座连同一个 Wi-Fi，直接用涂鸦本地协议（3.5）控制。插座 IP 变了会自动在本网段重新找，只认 Local Key 对得上的那台。Local Key 已预设为实验室那台老化充电插座的，不用填；换插座或插座重置、重新配网后才需要改。第一次点「查找插座」会弹本地网络权限，选允许。开关 DP 单孔插座一般是 1。")
                     .font(.footnote).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
             if s.plugType != 0 {

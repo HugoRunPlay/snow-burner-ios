@@ -20,7 +20,7 @@ final class Session: ObservableObject {
     @AppStorage("ane") var useANE = true
     @AppStorage("extra") var useExtra = true // full screen, flash LED, camera and video encoder
     @AppStorage("torch") var useTorch = true
-    @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, recharge to 40 %, repeat
+    @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, repeat
     @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
     @AppStorage("agingHeatPause") var agingHeatPause = false // off = sustained max stress; on = pause at 临界 and resume cooled (safer for unattended)
     @AppStorage("plugType") var plugType = 0 // 0 none, 1 generic HTTP, 2 Tuya cloud, 3 Tuya LAN
@@ -68,7 +68,7 @@ final class Session: ObservableObject {
     @Published private(set) var health = BatteryHealth.Reading() // real wear, empty if the sandbox blocks it
     private var startHealth = BatteryHealth.Reading()
 
-    static let agingHigh = 90, agingLow = 10, agingResume = 40
+    static let agingHigh = 90, agingLow = 10 // every round is a full 90 % → <10 % swing
 
     private enum Phase { case charging(to: Int), burning, cooling }
     private var phase = Phase.burning
@@ -231,7 +231,7 @@ final class Session: ObservableObject {
                 enterBurning(t, "电量停在 \(level)% 不涨")
             }
         case .burning:
-            if level < Self.agingLow { enterCharging(t, to: Self.agingResume, "电量降到 \(level)%"); return }
+            if level < Self.agingLow { enterCharging(t, to: Self.agingHigh, "电量降到 \(level)%"); return }
             if level < mark.level { mark = (t, level) }
             lowestInBurn = min(lowestInBurn, level)
             if level >= lowestInBurn + 3 || t - mark.t >= 3600 {
@@ -248,7 +248,7 @@ final class Session: ObservableObject {
                 event(t, "过热暂停")
             }
         case .cooling:
-            if level < Self.agingLow { enterCharging(t, to: Self.agingResume, "电量降到 \(level)%"); return }
+            if level < Self.agingLow { enterCharging(t, to: Self.agingHigh, "电量降到 \(level)%"); return }
             // Resume as soon as it drops out of 临界 (after a short floor), not only when fully cool, so
             // the paused policy still spends most of its time under load rather than idling.
             if thermal.rawValue < ProcessInfo.ThermalState.critical.rawValue, t - coolStart >= 60 {

@@ -353,8 +353,8 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var agingSetup: some View {
-        let low = Session.agingLow, high = Session.agingHigh, resume = Session.agingResume
-        Text("先充到 \(high)%，然后满载放电；低于 \(low)% 停负载充电，充到 \(resume)% 再满载，一直循环。全程插着充电器、别锁屏、别切走。")
+        let low = Session.agingLow, high = Session.agingHigh
+        Text("先充到 \(high)%，然后满载放电；低于 \(low)% 停负载充电，充回 \(high)% 再满载，一直循环，每轮都是接近完整的一次电池循环。全程插着充电器、别锁屏、别切走。")
             .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         Text("iOS 不让 App 控制充电。要让手机插着线也能往下掉电，用功率小的充电头（如 5W），或者在下面配智能插座，到 \(high)% 时自动断电。电量一直涨的话屏幕上会提示。建议关掉「优化电池充电」和 80% 充电上限，否则充不到 \(high)%（半小时不涨就直接开跑）。")
             .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)

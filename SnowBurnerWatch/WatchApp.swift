@@ -11,6 +11,7 @@ struct WatchView: View {
     @StateObject private var heat = Heater()
     @StateObject private var bench = Benchmark()
     @StateObject private var awake = Awake()
+    @StateObject private var sensors = SensorLoad()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isLuminanceReduced) private var dimmed
 
@@ -23,11 +24,13 @@ struct WatchView: View {
             if heat.running {
                 RunView(title: heat.modeName, time: clock(heat.shownSeconds),
                         rows: [heat.useCPU ? ("CPU", "\(Int(heat.cpu)) GFLOPS") : nil,
-                               heat.useANE ? ("神经引擎", "\(Int(heat.ane)) GFLOPS") : nil,
+                               heat.useANE ? ("神经引擎", "\(Int(heat.ane)) GFLOPS") : nil]
+                            .compactMap { $0 } + (heat.useSensors ? sensors.readings : [])
+                            + [awake.heartRate.map { ("心率", "\(Int($0)) 次/分") },
                                ("电量", heat.startBattery >= 0 && heat.startBattery != heat.battery
                                    ? "\(heat.startBattery)% → \(percent(heat.battery))" : percent(heat.battery)),
                                ("发热", heat.thermal.label)].compactMap { $0 },
-                        note: [heat.note, awake.note].filter { !$0.isEmpty }.joined(separator: "\n")) {
+                        note: [heat.note, heat.useSensors ? sensors.problems : "", awake.note].filter { !$0.isEmpty }.joined(separator: "\n")) {
                     heat.stop("已手动停止")
                 }
             } else if bench.running {
@@ -42,7 +45,12 @@ struct WatchView: View {
         .onChange(of: busy) { _, now in now ? awake.begin() : awake.end() }
         // What the CSV log needs to tell foreground from dimmed or background running.
         .onChange(of: screenState, initial: true) { _, now in heat.screen = now }
-        .onChange(of: awake.running, initial: true) { _, now in heat.session = now }
+        .onChange(of: awake.running, initial: true) { _, now in heat.session = now; sensors.workout(now == Awake.Mode.workout.rawValue) }
+        .onChange(of: heat.running) { _, now in
+            if now, heat.useSensors { sensors.start(); sensors.workout(awake.running == Awake.Mode.workout.rawValue) } else { sensors.stop() }
+        }
+        .onChange(of: sensors.rate) { _, now in heat.sensorRate = now }
+        .onChange(of: awake.heartRate) { _, now in heat.heartRate = now }
         .onChange(of: awake.note) { _, now in if !now.isEmpty { heat.event(now) } }
         #if DEBUG
         // Simulator checks without tapping: simctl launch ... -autostart heat|bench
@@ -70,6 +78,7 @@ struct WatchView: View {
             Section("加热") {
                 Toggle("CPU", isOn: $heat.useCPU)
                 Toggle("神经引擎", isOn: $heat.useANE)
+                Toggle("传感器", isOn: $heat.useSensors)
                 Picker("时长", selection: $heat.minutes) {
                     ForEach(Self.durations, id: \.self) { Text(duration($0)).tag($0) }
                 }
@@ -78,7 +87,7 @@ struct WatchView: View {
                 }
                 .disabled(busy)
                 Button("开始加热") { heat.start() }
-                    .disabled(!heat.useCPU && !heat.useANE)
+                    .disabled(!heat.useCPU && !heat.useANE && !heat.useSensors)
                 if !heat.message.isEmpty { Text(heat.message).font(.footnote).foregroundStyle(.orange) }
             }
             Section("跑分") {
@@ -99,7 +108,7 @@ struct WatchView: View {
                 }
             }
             Section {
-                Text("屏幕变暗（约 1 分钟不碰）后，watchOS 会把 App 当后台程序，降到省电核心并限制 CPU，加热明显变弱；点一下屏幕就恢复满载。想一直满载，就隔一会儿点一下屏幕，或在 设置 → 显示与亮度 → 唤醒时长 里选最长。「后台方式」决定变暗后靠什么继续跑：默认用体能训练，实测变暗 13 分钟仍在跑，第一次会要健康权限，不往健康里存数据；理疗会话实测变暗后约 1 分钟负载就停了，几分钟后被系统关掉。每次加热都会存一份记录（CSV）。手表没有 GPU 可用，综合分是 CPU 单核、多核和神经引擎三项，和手机的分数不能直接比。")
+                Text("屏幕变暗（约 1 分钟不碰）后，watchOS 会把 App 当后台程序，降到省电核心并限制 CPU，加热明显变弱；点一下屏幕就恢复满载。想一直满载，就隔一会儿点一下屏幕，或在 设置 → 显示与亮度 → 唤醒时长 里选最长。「后台方式」决定变暗后靠什么继续跑：默认用体能训练，实测变暗 13 分钟仍在跑，第一次会要健康权限，不往健康里存数据；理疗会话实测变暗后约 1 分钟负载就停了，几分钟后被系统关掉。「传感器」会把能开的都开到最高频率：GPS、指南针、运动传感器、气压计、蓝牙扫描、麦克风，体能训练时还有心率，第一次会依次要权限，读数只显示不保存。每次加热都会存一份记录（CSV）。手表没有 GPU 可用，综合分是 CPU 单核、多核和神经引擎三项，和手机的分数不能直接比。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

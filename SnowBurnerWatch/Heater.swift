@@ -9,6 +9,7 @@ import WatchKit
 final class Heater: ObservableObject {
     @AppStorage("cpu") var useCPU = true
     @AppStorage("ane") var useANE = true
+    @AppStorage("sensors") var useSensors = true // started by the view, see SensorLoad
     @AppStorage("minutes") var minutes = 10 // 0 = never stop automatically
 
     @Published private(set) var running = false
@@ -23,6 +24,8 @@ final class Heater: ObservableObject {
     /// Set by the view: how the screen is shown (active, dimmed or background) and which background
     /// session is running ("therapy", "workout", or empty). Logged with each row.
     var screen = "active", session = ""
+    /// Also set by the view, for the log: sensor readings per second, heart rate from the workout session.
+    var sensorRate = 0, heartRate: Double?
 
     private let cpuMeter = Meter(), aneMeter = Meter()
     private var flag: RunFlag?, began = Date(), limit = 0, timer: Timer?
@@ -39,11 +42,11 @@ final class Heater: ObservableObject {
     }
 
     var modeName: String {
-        [useCPU ? "CPU" : nil, useANE ? "神经引擎" : nil].compactMap { $0 }.joined(separator: " + ")
+        [useCPU ? "CPU" : nil, useANE ? "神经引擎" : nil, useSensors ? "传感器" : nil].compactMap { $0 }.joined(separator: " + ")
     }
 
     func start() {
-        guard !running, useCPU || useANE else { return }
+        guard !running, useCPU || useANE || useSensors else { return }
         read()
         began = Date(); limit = minutes * 60; shownSeconds = limit
         startBattery = battery; lowest = nil; firstLow = nil; lastLow = nil
@@ -96,8 +99,8 @@ final class Heater: ObservableObject {
         if t - lastRow >= 5 {
             // Averages of the 1 s readings since the last row. Ticks can arrive late while the app is in
             // the background, but each reading covers the time since the previous one, so none is lost.
-            write(String(format: "%d,%.1f,%.1f,%d,%@,%@,%@", t, cpuSum / Double(sums), aneSum / Double(sums),
-                         battery, thermal.label, screen, session))
+            write(String(format: "%d,%.1f,%.1f,%d,%@,%@,%@,%d,", t, cpuSum / Double(sums), aneSum / Double(sums),
+                         battery, thermal.label, screen, session, sensorRate) + (heartRate.map { String(format: "%.0f", $0) } ?? ""))
             lastRow = t; cpuSum = 0; aneSum = 0; sums = 0
         }
         note = [cpuMeter.message, aneMeter.message].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -131,7 +134,7 @@ final class Heater: ObservableObject {
         file = try? FileHandle(forWritingTo: url)
         _ = try? file?.seekToEnd()
         write("# start,\(modeName),\(battery),\(minutes)")
-        write("seconds,cpu_gflops,ane_gflops,battery_percent,thermal_state,screen,background_session")
+        write("seconds,cpu_gflops,ane_gflops,battery_percent,thermal_state,screen,background_session,sensor_readings_per_s,heart_rate")
     }
 
     /// Forced to disk line by line, so a killed app still leaves everything up to its last row.

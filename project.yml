@@ -59,8 +59,12 @@ targets:
         WKWatchOnly: true
         # Keep running with the wrist down: extended runtime session or HealthKit workout session.
         WKBackgroundModes: [physical-therapy, workout-processing]
-        NSHealthShareUsageDescription: 体能训练会话让负载在屏幕变暗后继续跑，不读取任何健康数据。
-        NSHealthUpdateUsageDescription: 体能训练会话让负载在屏幕变暗后继续跑，不往健康里存任何数据。
+        NSHealthShareUsageDescription: 加热时读取心率并显示，让心率传感器一直工作来加热，不保存。
+        NSHealthUpdateUsageDescription: 体能训练会话让负载在屏幕变暗后继续跑，结束时丢弃，不保存体能训练记录。
+        NSMotionUsageDescription: 加热时以最高频率读取运动传感器和气压计来增加发热，读数不保存。
+        NSLocationWhenInUseUsageDescription: 加热时持续定位让 GPS 一直工作来增加发热，位置不保存。
+        NSBluetoothAlwaysUsageDescription: 加热时持续扫描附近的蓝牙设备来增加发热，不连接任何设备。
+        NSMicrophoneUsageDescription: 加热时开着麦克风只计算音量来增加发热，不录音也不保存。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.carryai.snowburner.watch

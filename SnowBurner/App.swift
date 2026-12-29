@@ -66,6 +66,7 @@ struct ContentView: View {
                 SnowScene(title: s.aging && !s.stage.isEmpty ? s.stage : s.modeName, time: clock(s.shownSeconds),
                           rows: [s.useCPU ? ("CPU", "\(Int(s.cpu))") : nil, s.useGPU ? ("GPU", "\(Int(s.gpu))") : nil,
                                  s.useANE ? ("神经引擎", "\(Int(s.ane))") : nil, s.useExtra ? ("外设", s.extraNote) : nil,
+                                 s.useSensors ? ("传感器", "\(s.sensorRate) 次/秒") : nil,
                                  ("发热", s.thermal.label), ("电量", s.battery < 0 ? "未知" : "\(s.battery)%"),
                                  ("平均功耗", s.power.label), s.plugType == 3 ? ("插座功率", s.plugWattsLabel) : nil].compactMap { $0 },
                           footer: s.warning.isEmpty ? "轻点屏幕返回控制页，负载不会中断" : s.warning)
@@ -189,6 +190,19 @@ struct ContentView: View {
             meter("CPU", s.useCPU, s.cpu, s.cpuNote, .blue2)
             meter("GPU", s.useGPU, s.gpu, s.gpuNote, .hot)
             meter("神经引擎", s.useANE, s.ane, s.aneNote, .moss)
+            if s.useSensors {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading) {
+                        Text("传感器").font(.headline)
+                        let note = [s.sensorText, s.sensorNote].filter { !$0.isEmpty }.joined(separator: "\n")
+                        if s.running && !note.isEmpty { Text(note).font(.footnote).foregroundStyle(Color.soft) }
+                    }
+                    Spacer()
+                    Text(s.running ? "\(s.sensorRate) 次/秒" : "GPS · 运动 · 气压 · 蓝牙 · 麦克风").font(.subheadline.bold()).monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                }
+                .padding(.vertical, 6)
+            }
             if s.useExtra {
                 HStack(alignment: .firstTextBaseline) {
                     Text("外设").font(.headline)
@@ -311,8 +325,14 @@ struct ContentView: View {
                     .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !s.useCPU && !s.useGPU && !s.useANE && !s.useExtra {
-                Text("三项全关就是对照组：只亮屏，不加负载。").font(.footnote).foregroundStyle(Color.soft)
+            Toggle("传感器全开（GPS、运动、气压、蓝牙、麦克风）", isOn: $s.useSensors)
+            if s.useSensors {
+                Text("能开的传感器都开到最高频率：GPS 和指南针、运动传感器、气压计、蓝牙扫描、麦克风（只算音量，不录音）。没有的会自动跳过，比如只有 Wi-Fi 的 iPad 没有 GPS。读数只显示不保存，第一次会依次请求权限。")
+                    .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !s.useCPU && !s.useGPU && !s.useANE && !s.useExtra && !s.useSensors {
+                Text("负载全关就是对照组：只亮屏，不加负载。").font(.footnote).foregroundStyle(Color.soft)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !s.aging {

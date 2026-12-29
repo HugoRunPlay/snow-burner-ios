@@ -20,6 +20,7 @@ final class Session: ObservableObject {
     @AppStorage("ane") var useANE = true
     @AppStorage("extra") var useExtra = true // full screen, flash LED, camera and video encoder
     @AppStorage("torch") var useTorch = true
+    @AppStorage("sensors") var useSensors = true // GPS, motion, barometer, Bluetooth scan, microphone
     @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, repeat
     @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
     @AppStorage("agingHeatPause") var agingHeatPause = false // off = sustained max stress; on = pause at 临界 and resume cooled (safer for unattended)
@@ -52,6 +53,9 @@ final class Session: ObservableObject {
     @Published private(set) var gpuNote = ""
     @Published private(set) var aneNote = ""
     @Published private(set) var extraNote = ""
+    @Published private(set) var sensorRate = 0 // sensor readings per second
+    @Published private(set) var sensorText = "" // latest readings, e.g. "GPS ±5 m · 蓝牙 12 台"
+    @Published private(set) var sensorNote = "" // sensors that could not start
     @Published private(set) var battery = -1
     @Published private(set) var thermal = ProcessInfo.ThermalState.nominal
     @Published private(set) var lowPower = false
@@ -78,6 +82,7 @@ final class Session: ObservableObject {
     private var plugChain: Task<Void, Never>?, plugPolling = false, lastPlugPoll = -100, plugReadFailing = false
 
     private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
+    private let sensors = SensorLoad()
     private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
     private var began = Date(), limit = 0, lastSample = 0, timer: Timer?, healthTick = 0
 
@@ -94,7 +99,7 @@ final class Session: ObservableObject {
     }
 
     var modeName: String {
-        let parts = [useCPU ? "CPU" : nil, useGPU ? "GPU" : nil, useANE ? "神经引擎" : nil, useExtra ? "外设" : nil].compactMap { $0 }
+        let parts = [useCPU ? "CPU" : nil, useGPU ? "GPU" : nil, useANE ? "神经引擎" : nil, useExtra ? "外设" : nil, useSensors ? "传感器" : nil].compactMap { $0 }
         let name = parts.isEmpty ? "对照组" : parts.joined(separator: " + ")
         return aging ? "老化 " + name : name
     }
@@ -147,6 +152,7 @@ final class Session: ObservableObject {
                 ANELoad.start(model: url, flag: flag, meter: aneMeter)
             } else { aneMeter.message = "安装包里缺少模型" }
         }
+        if useSensors { sensors.start() }
         if useExtra {
             if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { AVCaptureDevice.requestAccess(for: .video) { _ in } }
             let load = ExtraLoad(torch: useTorch)
@@ -165,6 +171,7 @@ final class Session: ObservableObject {
     private func stopLoads() {
         flag?.stop(); flag = nil; gpuLoad = nil
         extra?.stop(); extra = nil; extraNote = ""
+        sensors.stop(); sensorRate = 0; sensorText = ""; sensorNote = ""
         cpu = 0; gpu = 0; ane = 0; cpuNote = ""; gpuNote = ""; aneNote = ""
     }
 
@@ -421,6 +428,10 @@ final class Session: ObservableObject {
         shownSeconds = limit > 0 ? max(0, limit - t) : t
         if flag != nil { cpu = cpuMeter.take(); gpu = gpuMeter.take(); ane = aneMeter.take() }
         if let note = extra?.take() { extraNote = note }
+        if flag != nil, useSensors {
+            sensorRate = sensors.rate; sensorNote = sensors.problems
+            sensorText = sensors.readings.dropFirst().map { "\($0.0) \($0.1)" }.joined(separator: " · ")
+        }
         cpuNote = cpuMeter.message; gpuNote = gpuMeter.message; aneNote = aneMeter.message
         if t - lastSample >= 5 {
             lastSample = t
@@ -429,7 +440,7 @@ final class Session: ObservableObject {
             if samples.count > 720 { samples.removeFirst() } // the chart shows the last hour; the file keeps all
             // throttling: the SoC starts clocking down to shed heat at .serious; 1 marks that it is.
             let throttling = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1 : 0
-            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField + ",\(throttling),\(plugField)")
+            write(String(format: "%d,%d,%@,%.1f,%.1f,%.1f,", t, battery, thermal.label, cpu, gpu, ane) + wattsField + ",\(throttling),\(plugField),\(sensorRate)")
         }
         pollPlug(t)
         if limit > 0, t >= limit { stop("到时自动停止"); return }
@@ -450,7 +461,7 @@ final class Session: ObservableObject {
         let degrees = outdoor.replacingOccurrences(of: ",", with: ".")
         write("# start,\(modeName),\(useCPU ? threads : 0),\(battery),\(degrees),\(power.capacityWh)")
         write("# health_start,\(startHealth.csvFields)") // health_percent,cycle_count,full_mah,design_mah
-        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts,thermal_throttling,plug_watts")
+        write("seconds,battery_percent,thermal_state,cpu_gflops,gpu_gflops,ane_gflops,estimated_average_watts,thermal_throttling,plug_watts,sensor_readings_per_s")
     }
 
     private func write(_ line: String) {

@@ -7,6 +7,7 @@ An iOS app that loads the CPU, GPU, Neural Engine, screen, flash and camera at f
 - **Heat / drain**: full load to warm the phone in the cold or to measure average power draw.
 - **Benchmark**: each unit runs alone at full load, scored in GFLOPS.
 - **Aging (burn-in)**: charge to 90%, full load down below 10%, recharge to 90%, repeat (each round ≈ one full battery cycle). Logs thermal throttling and real battery wear (health %, cycle count) when the install allows it.
+- **Sensors**: GPS and compass, motion sensors at top rate, barometer, a continuous Bluetooth scan and the microphone level, for extra heat; missing ones are skipped (no GPS on Wi-Fi iPads). Readings are shown, not stored; the CSV logs readings per second.
 - **Charger control**: a smart plug cuts and restores the charger during aging. Options: generic HTTP plug (Shelly, Tasmota), Tuya cloud, or Tuya LAN (local protocol 3.5, no cloud or account).
 
 ## Build

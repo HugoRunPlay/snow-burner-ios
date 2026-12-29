@@ -27,10 +27,18 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>加热时持续扫描附近的蓝牙设备来增加发热，不连接任何设备。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用后置摄像头和视频编码器给手机加热，画面不保存。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>老化测试时控制局域网里的智能插座，给手机断电和通电。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>加热时持续定位让 GPS 一直工作来增加发热，位置不保存。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>加热时开着麦克风只计算音量来增加发热，不录音也不保存。</string>
+	<key>NSMotionUsageDescription</key>
+	<string>加热时以最高频率读取运动传感器和气压计来增加发热，读数不保存。</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>UILaunchScreen</key>

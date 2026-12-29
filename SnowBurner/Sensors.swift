@@ -20,12 +20,13 @@ final class Tally: @unchecked Sendable {
     func reset() { lock.withLock { counts = [:]; values = [:]; seen = [:] } }
 }
 
-/// Extra heat from the watch's own sensors. Every sensor a watch app can switch on runs at its top
-/// rate: GPS and compass, motion (accelerometer, gyroscope, magnetometer, device motion; 800 Hz
-/// batched while a workout session runs), the barometric altimeter, a continuous Bluetooth scan and
-/// the microphone. Heart rate comes from the workout session (see Awake). Readings are only counted
-/// and shown; nothing is stored. Out of reach for an app: water depth (Apple-managed entitlement),
-/// wrist temperature, blood oxygen, ECG and the ambient light sensor.
+/// Extra heat from the device's own sensors, shared by the iPhone/iPad and watch apps. Every sensor an
+/// app can switch on runs at its top rate: GPS and compass, motion (accelerometer, gyroscope,
+/// magnetometer, device motion; on the watch also 800 Hz batched while a workout session runs), the
+/// barometric altimeter, a continuous Bluetooth scan and the microphone. Sensors a model lacks (GPS on
+/// a Wi-Fi iPad, the barometer on some iPads) are skipped. On the watch, heart rate comes from the
+/// workout session (see Awake). Readings are only counted and shown; nothing is stored. Out of reach
+/// for an app: water depth, wrist temperature, blood oxygen, ECG and the ambient light sensor.
 @MainActor
 final class SensorLoad: NSObject, ObservableObject {
     @Published private(set) var rate = 0 // readings per second, all sensors together
@@ -33,7 +34,10 @@ final class SensorLoad: NSObject, ObservableObject {
     @Published private(set) var problems = ""
 
     private let tally = Tally()
-    private let motion = CMMotionManager(), batched = CMBatchedSensorManager(), altimeter = CMAltimeter()
+    private let motion = CMMotionManager(), altimeter = CMAltimeter()
+    #if os(watchOS)
+    private let batched = CMBatchedSensorManager()
+    #endif
     private let location = CLLocationManager()
     private let queue = OperationQueue()
     private var bluetooth: CBCentralManager?, engine: AVAudioEngine?, timer: Timer?
@@ -72,8 +76,9 @@ final class SensorLoad: NSObject, ObservableObject {
         rate = 0
     }
 
-    /// The 800 Hz batched motion feed only runs while a workout session does.
+    /// The 800 Hz batched motion feed only runs while a workout session does (watch only).
     func workout(_ on: Bool) {
+        #if os(watchOS)
         guard on != batchedOn else { return }
         if on {
             guard running, CMBatchedSensorManager.isAccelerometerSupported else { return }
@@ -90,6 +95,7 @@ final class SensorLoad: NSObject, ObservableObject {
             batchedOn = false
             batched.stopAccelerometerUpdates(); batched.stopDeviceMotionUpdates()
         }
+        #endif
     }
 
     private func startMotion() {

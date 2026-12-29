@@ -41,3 +41,7 @@ swiftc -parse-as-library SnowBurner/Power.swift test/powertest.swift -o build/po
 swiftc -O -wmo -parse-as-library SnowBurner/TuyaLocal.swift test/tuyalocal.swift -o build/tuyalocal
 build/tuyalocal <local_key> [wrong_cached_ip] [cycle]   # against a real plug on this network
 ```
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).

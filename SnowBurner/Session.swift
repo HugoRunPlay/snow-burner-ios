@@ -143,7 +143,7 @@ final class Session: ObservableObject {
             } catch { gpuMeter.message = "启动失败：\(error.localizedDescription)" }
         }
         if useANE {
-            if let url = Bundle.main.url(forResource: "Burn", withExtension: "mlmodelc") {
+            if let url = ANELoad.modelURL {
                 ANELoad.start(model: url, flag: flag, meter: aneMeter)
             } else { aneMeter.message = "安装包里缺少模型" }
         }
@@ -509,22 +509,5 @@ final class Session: ObservableObject {
     func delete(_ record: Record) {
         try? FileManager.default.removeItem(at: record.url)
         loadRecords()
-    }
-}
-
-func clock(_ seconds: Int) -> String {
-    seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
-        : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-}
-
-extension ProcessInfo.ThermalState {
-    var label: String {
-        switch self {
-        case .nominal: "正常"
-        case .fair: "偏热"
-        case .serious: "严重"
-        case .critical: "临界"
-        @unknown default: "未知"
-        }
     }
 }

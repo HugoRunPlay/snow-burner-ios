@@ -7,3 +7,4 @@ SnowBurner.xcodeproj/
 
 # Generated Core ML model (rebuilt by make_model.py during build)
 Models/Burn.mlpackage/
+Models/BurnWatch.mlpackage/

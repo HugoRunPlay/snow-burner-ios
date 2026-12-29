@@ -17,6 +17,20 @@ An iOS app that loads the CPU, GPU, Neural Engine, screen, flash and camera at f
 
 Sign and install with AltStore or TrollStore. Battery wear can only be read under TrollStore, which keeps the entitlements in `entitlements.plist`.
 
+## Apple Watch
+
+A separate watch-only app (`SnowBurnerWatch`, not inside the IPA) with heat and benchmark modes. It loads the CPU (plus the matrix unit) and the Neural Engine. The watch has no Metal and no camera, so there is no GPU or peripheral load. The benchmark score is the geometric mean of three units, not four, so it cannot be compared with a phone's score.
+
+```sh
+./build-watch.sh   # builds, signs with your Xcode account, installs on the paired watch
+```
+
+Or open `SnowBurner.xcodeproj`, choose the `SnowBurnerWatch` scheme and your team, and run it on the watch. Run `xcodegen generate` first, and pick the team again after each regenerate.
+
+- Setup (Xcode 27): add an Apple ID in Xcode > Settings > Apple Accounts (a free one works, but the app expires after 7 days; open the team page there once so Xcode records the team ID). Pair the watch: Xcode > Open Developer Tool > Device Hub > + > Pair Nearby Device…, then on the watch Settings > Privacy & Security > Developer Mode. The watch must be on the same Wi-Fi as the Mac. It no longer shows up through the iPhone.
+- With the screen dimmed (after about 1 minute untouched), watchOS treats the app as background and moves the load to the efficiency cores: on an Ultra 2 the CPU drops to about 1/3 and the Neural Engine to about 85 %. Tap the screen to get full load back. The background session is chosen in the app: a HealthKit workout session (default; kept running for 13.5 dimmed minutes in testing) or an extended runtime "physical therapy" session (load stopped about 1 minute after dimming and the app was killed after about 7 minutes). Each heat run writes a CSV (screen state and session per 5 s row) to the app's Documents folder: `xcrun devicectl device copy from --device <watch> --domain-type appDataContainer --domain-identifier co.carryai.snowburner.watch --source "Documents/<file>.csv" --destination .`
+- The watch uses `Models/BurnWatch.mlpackage` (`make_model.py 64 ...`, 14.5 GFLOP per run, a quarter of the phone model). Whether Core ML puts it on the watch's Neural Engine or its CPU can only be told on a real watch.
+
 ## Tests
 
 ```sh

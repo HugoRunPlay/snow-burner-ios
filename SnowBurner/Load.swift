@@ -1,7 +1,9 @@
 import Accelerate
 import CoreML
 import Foundation
+#if canImport(Metal)
 import Metal
+#endif
 
 /// Counts finished work. Every figure on screen comes from here, so it is measured, never assumed.
 final class Meter: @unchecked Sendable {
@@ -85,10 +87,15 @@ enum CPULoad {
             }
         }
         // With every core in use, also load the matrix coprocessor. It is a separate unit shared by
-        // each core cluster (iPhone and iPad have two), and Accelerate is the only way to reach it.
+        // each core cluster (iPhone and iPad have two, Apple Watch one), and Accelerate is the only way to reach it.
         guard threads >= ProcessInfo.processInfo.activeProcessorCount else { return }
         setenv("VECLIB_MAXIMUM_THREADS", "1", 1)
-        for i in 0..<2 {
+        #if os(watchOS)
+        let clusters = 1
+        #else
+        let clusters = 2
+        #endif
+        for i in 0..<clusters {
             spawn("burn.matrix.\(i)") {
                 guard flag.wait(Double(threads + i) * ramp) else { return }
                 let n = 512
@@ -105,6 +112,8 @@ enum CPULoad {
 }
 
 // MARK: - GPU
+
+#if canImport(Metal) // watchOS has no Metal
 
 /// Keeps the GPU busy with a queue of short compute jobs. Short jobs let iOS draw in between.
 final class GPULoad: @unchecked Sendable {
@@ -178,10 +187,20 @@ final class GPULoad: @unchecked Sendable {
     }
 }
 
+#endif
+
 // MARK: - Neural Engine
 
 enum ANELoad {
-    static let flopsPerRun = 2.0 * 128 * 128 * 9 * 128 * 128 * 12 // must match make_model.py
+    // Must match make_model.py. The watch model has a quarter of the work, so the 1 s meter readings
+    // stay smooth on a much smaller chip.
+    #if os(watchOS)
+    static let name = "BurnWatch", side = 64.0
+    #else
+    static let name = "Burn", side = 128.0
+    #endif
+    static let flopsPerRun = 2.0 * 128 * 128 * 9 * side * side * 12
+    static var modelURL: URL? { Bundle.main.url(forResource: name, withExtension: "mlmodelc") }
 
     static let loading = "正在加载模型"
 
@@ -193,7 +212,7 @@ enum ANELoad {
                 let config = MLModelConfiguration()
                 config.computeUnits = .cpuAndNeuralEngine
                 let model = try MLModel(contentsOf: url, configuration: config)
-                let x = try MLMultiArray(shape: [1, 128, 128, 128], dataType: .float32)
+                let x = try MLMultiArray(shape: [1, 128, NSNumber(value: side), NSNumber(value: side)], dataType: .float32)
                 let values = x.dataPointer.bindMemory(to: Float.self, capacity: x.count)
                 for i in 0..<x.count { values[i] = Float.random(in: -1...1) }
                 let input = try MLDictionaryFeatureProvider(dictionary: [model.modelDescription.inputDescriptionsByName.keys.first!: x])

@@ -2,6 +2,15 @@ import Foundation
 
 enum BenchItem: String, CaseIterable, Codable {
     case cpuSingle = "CPU 单核", cpuAll = "CPU 多核", gpu = "GPU", ane = "神经引擎"
+
+    /// The units this device can load. Apple Watch has no Metal, so no GPU item there.
+    static var available: [BenchItem] {
+        #if canImport(Metal)
+        allCases
+        #else
+        [.cpuSingle, .cpuAll, .ane]
+        #endif
+    }
 }
 
 struct BenchValue: Codable { let peak: Double, average: Double }
@@ -14,10 +23,11 @@ struct BenchResult: Codable, Identifiable {
 
     var score: Int? { Self.score(values) }
 
-    /// Geometric mean of the four averages, so no single unit dominates. Only when all four worked.
+    /// Geometric mean of the averages, so no single unit dominates. Only when every available unit worked.
+    /// The watch has three units instead of four, so its score is not comparable with a phone's.
     static func score(_ values: [String: BenchValue]) -> Int? {
-        let v = BenchItem.allCases.compactMap { values[$0.rawValue]?.average }
-        guard v.count == BenchItem.allCases.count, v.allSatisfy({ $0 > 0 }) else { return nil }
+        let v = BenchItem.available.compactMap { values[$0.rawValue]?.average }
+        guard v.count == BenchItem.available.count, v.allSatisfy({ $0 > 0 }) else { return nil }
         return Int(exp(v.map(log).reduce(0, +) / Double(v.count)).rounded())
     }
 
@@ -31,7 +41,7 @@ struct BenchResult: Codable, Identifiable {
         var lines = ["雪地负载跑分 · \(device)", date.formatted(date: .numeric, time: .shortened)]
         if let score { lines.append("综合分 \(score)") }
         if let stability { lines.append(stability) }
-        for item in BenchItem.allCases {
+        for item in BenchItem.available {
             if let v = value(item) { lines.append("\(item.rawValue)：平均 \(Int(v.average))，峰值 \(Int(v.peak)) GFLOPS") }
         }
         lines.append("测试中最高发热：\(thermal)\(lowPower ? "，低电量模式" : "")")
@@ -90,7 +100,7 @@ final class Benchmark: ObservableObject {
         while !over {
             round = done.count + 1
             var values: [String: BenchValue] = [:]
-            for item in BenchItem.allCases {
+            for item in BenchItem.available {
                 if !(done.isEmpty && item == .cpuSingle) { phase = "冷却中"; live = 0; await pause(Self.rest) }
                 if over { break }
                 phase = item.rawValue
@@ -117,7 +127,7 @@ final class Benchmark: ObservableObject {
                 guard samples.count == Self.measure, !Task.isCancelled else { break }
                 let average = samples.reduce(0, +) / Double(samples.count)
                 if average > 0 { values[item.rawValue] = BenchValue(peak: samples.max() ?? 0, average: average) }
-                if item == BenchItem.allCases.last {
+                if item == BenchItem.available.last {
                     done.append(values)
                     record(done, hottest.label, lowPower)
                 }
@@ -131,7 +141,7 @@ final class Benchmark: ObservableObject {
     /// Saved after every full round, so a run ended by heat, the user or an empty battery still counts.
     private func record(_ done: [[String: BenchValue]], _ thermal: String, _ lowPower: Bool) {
         var total: [String: BenchValue] = [:]
-        for item in BenchItem.allCases {
+        for item in BenchItem.available {
             let v = done.compactMap { $0[item.rawValue] }
             if !v.isEmpty { total[item.rawValue] = BenchValue(peak: v.map(\.peak).max()!, average: v.map(\.average).reduce(0, +) / Double(v.count)) }
         }
@@ -147,10 +157,14 @@ final class Benchmark: ObservableObject {
         case .cpuSingle: CPULoad.start(threads: 1, flag: flag, meter: meter)
         case .cpuAll: CPULoad.start(threads: ProcessInfo.processInfo.activeProcessorCount, ramp: 0, flag: flag, meter: meter)
         case .gpu:
+            #if canImport(Metal)
             do { try GPULoad(flag: flag, meter: meter).start() }
             catch { meter.message = "启动失败：\(error.localizedDescription)" }
+            #else
+            meter.message = "这台设备没有可用的 GPU"
+            #endif
         case .ane:
-            if let url = Bundle.main.url(forResource: "Burn", withExtension: "mlmodelc") { ANELoad.start(model: url, flag: flag, meter: meter) }
+            if let url = ANELoad.modelURL { ANELoad.start(model: url, flag: flag, meter: meter) }
             else { meter.message = "安装包里缺少模型" }
         }
     }

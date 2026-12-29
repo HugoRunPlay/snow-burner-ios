@@ -2,6 +2,7 @@ name: SnowBurner
 options:
   deploymentTarget:
     iOS: "17.0"
+    watchOS: "10.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -36,3 +37,38 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: co.carryai.snowburner
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
+  # Watch-only app (no iPhone companion), installed with Xcode or build-watch.sh. Not part of the IPA.
+  SnowBurnerWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: SnowBurnerWatch
+      - path: SnowBurner/Load.swift
+      - path: SnowBurner/Benchmark.swift
+      - path: SnowBurner/Snowfall.swift
+      - path: SnowBurner/Format.swift
+      - path: Models/BurnWatch.mlpackage
+        optional: true # made by build-watch.sh; build-ipa.sh does not need it
+    info:
+      path: SnowBurnerWatch/Info.plist
+      properties:
+        CFBundleDisplayName: 雪地负载
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        WKWatchOnly: true
+        # Keep running with the wrist down: extended runtime session or HealthKit workout session.
+        WKBackgroundModes: [physical-therapy, workout-processing]
+        NSHealthShareUsageDescription: 体能训练会话让负载在屏幕变暗后继续跑，不读取任何健康数据。
+        NSHealthUpdateUsageDescription: 体能训练会话让负载在屏幕变暗后继续跑，不往健康里存任何数据。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.carryai.snowburner.watch
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: SnowBurnerWatch/SnowBurnerWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      configs:
+        # Xcode's Run button builds Debug. Unoptimized SIMD runs ~100x slower and would wreck the CPU
+        # figures, so Debug is optimized too (DEBUG stays defined for the -autostart test hook).
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"

@@ -261,7 +261,7 @@ struct ContentView: View {
                     ShareLink(item: r.text) { Label("分享", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
                 }
                 if let stability = r.stability { Text(stability).font(.subheadline) }
-                ForEach(BenchItem.allCases, id: \.self) { item in
+                ForEach(BenchItem.available, id: \.self) { item in
                     HStack {
                         Text(item.rawValue)
                         Spacer()

@@ -207,7 +207,7 @@ struct ContentView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("外设").font(.headline)
                     Spacer()
-                    Text(s.running ? s.extraNote : s.useTorch ? "亮屏 · 闪光灯 · 摄像头" : "亮屏 · 摄像头").font(.subheadline.bold()).monospacedDigit()
+                    Text(s.running ? s.extraNote : s.useTorch ? "亮屏 · 闪光灯 · 全部摄像头" : "亮屏 · 全部摄像头").font(.subheadline.bold()).monospacedDigit()
                         .multilineTextAlignment(.trailing)
                 }
                 .padding(.vertical, 6)
@@ -318,10 +318,10 @@ struct ContentView: View {
             }
             Toggle("GPU 计算", isOn: $s.useGPU)
             Toggle("神经引擎推理", isOn: $s.useANE)
-            Toggle("屏幕最亮 + 摄像头 + 视频编码", isOn: $s.useExtra)
+            Toggle("屏幕最亮 + 全部摄像头 + 视频编码", isOn: $s.useExtra)
             if s.useExtra { Toggle("同时开闪光灯", isOn: $s.useTorch) }
             if s.useExtra {
-                Text("屏幕、闪光灯、摄像头和视频编码器都在 CPU 和 GPU 之外，加上它们发热更多。摄像头画面只编码、不保存。第一次会请求摄像头权限。")
+                Text("屏幕、闪光灯、摄像头和视频编码器都在 CPU 和 GPU 之外，加上它们发热更多。支持的机型会同时打开所有能一起开的摄像头（前置、广角、超广角、长焦），每路都送进编码器后丢掉，不录制、不保存。第一次会请求摄像头权限。")
                     .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }

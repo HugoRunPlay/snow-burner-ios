@@ -21,6 +21,7 @@ final class Session: ObservableObject {
     @AppStorage("extra") var useExtra = true // full screen, flash LED, camera and video encoder
     @AppStorage("torch") var useTorch = true
     @AppStorage("sensors") var useSensors = true // GPS, motion, barometer, Bluetooth scan, microphone
+    @AppStorage("motor") var useMotor = false // off by default: a vibrating phone can walk off the desk
     @AppStorage("aging") var aging = false // burn-in: charge to 90 %, burn down below 10 %, repeat
     @AppStorage("agingHours") var agingHours = 0 // 0 = until stopped
     @AppStorage("agingHeatPause") var agingHeatPause = false // off = sustained max stress; on = pause at 临界 and resume cooled (safer for unattended)
@@ -56,6 +57,7 @@ final class Session: ObservableObject {
     @Published private(set) var sensorRate = 0 // sensor readings per second
     @Published private(set) var sensorText = "" // latest readings, e.g. "GPS ±5 m · 蓝牙 12 台"
     @Published private(set) var sensorNote = "" // sensors that could not start
+    @Published private(set) var motorNote = "" // vibration motor state, see MotorLoad
     @Published private(set) var battery = -1
     @Published private(set) var thermal = ProcessInfo.ThermalState.nominal
     @Published private(set) var lowPower = false
@@ -82,7 +84,7 @@ final class Session: ObservableObject {
     private var plugChain: Task<Void, Never>?, plugPolling = false, lastPlugPoll = -100, plugReadFailing = false
 
     private let cpuMeter = Meter(), gpuMeter = Meter(), aneMeter = Meter()
-    private let sensors = SensorLoad()
+    private let sensors = SensorLoad(), motor = MotorLoad()
     private var flag: RunFlag?, gpuLoad: GPULoad?, extra: ExtraLoad?, file: FileHandle?
     private var began = Date(), limit = 0, lastSample = 0, timer: Timer?, healthTick = 0
 
@@ -99,7 +101,7 @@ final class Session: ObservableObject {
     }
 
     var modeName: String {
-        let parts = [useCPU ? "CPU" : nil, useGPU ? "GPU" : nil, useANE ? "神经引擎" : nil, useExtra ? "外设" : nil, useSensors ? "传感器" : nil].compactMap { $0 }
+        let parts = [useCPU ? "CPU" : nil, useGPU ? "GPU" : nil, useANE ? "神经引擎" : nil, useExtra ? "外设" : nil, useSensors ? "传感器" : nil, useMotor ? "马达" : nil].compactMap { $0 }
         let name = parts.isEmpty ? "对照组" : parts.joined(separator: " + ")
         return aging ? "老化 " + name : name
     }
@@ -153,6 +155,7 @@ final class Session: ObservableObject {
             } else { aneMeter.message = "安装包里缺少模型" }
         }
         if useSensors { sensors.start() }
+        if useMotor { motor.start() }
         if useExtra {
             if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined { AVCaptureDevice.requestAccess(for: .video) { _ in } }
             let load = ExtraLoad(torch: useTorch)
@@ -172,6 +175,7 @@ final class Session: ObservableObject {
         flag?.stop(); flag = nil; gpuLoad = nil
         extra?.stop(); extra = nil; extraNote = ""
         sensors.stop(); sensorRate = 0; sensorText = ""; sensorNote = ""
+        motor.stop(); motorNote = ""
         cpu = 0; gpu = 0; ane = 0; cpuNote = ""; gpuNote = ""; aneNote = ""
     }
 
@@ -432,6 +436,7 @@ final class Session: ObservableObject {
             sensorRate = sensors.rate; sensorNote = sensors.problems
             sensorText = sensors.readings.dropFirst().map { "\($0.0) \($0.1)" }.joined(separator: " · ")
         }
+        if flag != nil, useMotor { motorNote = motor.status }
         cpuNote = cpuMeter.message; gpuNote = gpuMeter.message; aneNote = aneMeter.message
         if t - lastSample >= 5 {
             lastSample = t

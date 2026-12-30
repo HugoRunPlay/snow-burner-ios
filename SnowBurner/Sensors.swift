@@ -159,6 +159,8 @@ final class SensorLoad: NSObject, ObservableObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement)
+            // Otherwise iOS mutes the vibration motor while the microphone is on.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             let engine = AVAudioEngine(), input = engine.inputNode, t = tally
             input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in

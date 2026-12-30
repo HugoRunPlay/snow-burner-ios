@@ -12,6 +12,7 @@ struct WatchView: View {
     @StateObject private var bench = Benchmark()
     @StateObject private var awake = Awake()
     @StateObject private var sensors = SensorLoad()
+    @StateObject private var motor = MotorLoad()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isLuminanceReduced) private var dimmed
 
@@ -26,6 +27,7 @@ struct WatchView: View {
                         rows: [heat.useCPU ? ("CPU", "\(Int(heat.cpu)) GFLOPS") : nil,
                                heat.useANE ? ("神经引擎", "\(Int(heat.ane)) GFLOPS") : nil]
                             .compactMap { $0 } + (heat.useSensors ? sensors.readings : [])
+                            + (heat.useMotor ? [("马达", motor.status)] : [])
                             + [awake.heartRate.map { ("心率", "\(Int($0)) 次/分") },
                                ("电量", heat.startBattery >= 0 && heat.startBattery != heat.battery
                                    ? "\(heat.startBattery)% → \(percent(heat.battery))" : percent(heat.battery)),
@@ -48,6 +50,7 @@ struct WatchView: View {
         .onChange(of: awake.running, initial: true) { _, now in heat.session = now; sensors.workout(now == Awake.Mode.workout.rawValue) }
         .onChange(of: heat.running) { _, now in
             if now, heat.useSensors { sensors.start(); sensors.workout(awake.running == Awake.Mode.workout.rawValue) } else { sensors.stop() }
+            if now, heat.useMotor { motor.start() } else { motor.stop() }
         }
         .onChange(of: sensors.rate) { _, now in heat.sensorRate = now }
         .onChange(of: awake.heartRate) { _, now in heat.heartRate = now }
@@ -79,6 +82,7 @@ struct WatchView: View {
                 Toggle("CPU", isOn: $heat.useCPU)
                 Toggle("神经引擎", isOn: $heat.useANE)
                 Toggle("传感器", isOn: $heat.useSensors)
+                Toggle("马达", isOn: $heat.useMotor)
                 Picker("时长", selection: $heat.minutes) {
                     ForEach(Self.durations, id: \.self) { Text(duration($0)).tag($0) }
                 }
@@ -87,7 +91,7 @@ struct WatchView: View {
                 }
                 .disabled(busy)
                 Button("开始加热") { heat.start() }
-                    .disabled(!heat.useCPU && !heat.useANE && !heat.useSensors)
+                    .disabled(!heat.useCPU && !heat.useANE && !heat.useSensors && !heat.useMotor)
                 if !heat.message.isEmpty { Text(heat.message).font(.footnote).foregroundStyle(.orange) }
             }
             Section("跑分") {

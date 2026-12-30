@@ -67,6 +67,7 @@ struct ContentView: View {
                           rows: [s.useCPU ? ("CPU", "\(Int(s.cpu))") : nil, s.useGPU ? ("GPU", "\(Int(s.gpu))") : nil,
                                  s.useANE ? ("神经引擎", "\(Int(s.ane))") : nil, s.useExtra ? ("外设", s.extraNote) : nil,
                                  s.useSensors ? ("传感器", "\(s.sensorRate) 次/秒") : nil,
+                                 s.useMotor ? ("马达", s.motorNote) : nil,
                                  ("发热", s.thermal.label), ("电量", s.battery < 0 ? "未知" : "\(s.battery)%"),
                                  ("平均功耗", s.power.label), s.plugType == 3 ? ("插座功率", s.plugWattsLabel) : nil].compactMap { $0 },
                           footer: s.warning.isEmpty ? "轻点屏幕返回控制页，负载不会中断" : s.warning)
@@ -203,6 +204,15 @@ struct ContentView: View {
                 }
                 .padding(.vertical, 6)
             }
+            if s.useMotor {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("马达").font(.headline)
+                    Spacer()
+                    Text(s.running ? s.motorNote : "满强度连续震动").font(.subheadline.bold())
+                        .multilineTextAlignment(.trailing)
+                }
+                .padding(.vertical, 6)
+            }
             if s.useExtra {
                 HStack(alignment: .firstTextBaseline) {
                     Text("外设").font(.headline)
@@ -331,7 +341,13 @@ struct ContentView: View {
                     .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !s.useCPU && !s.useGPU && !s.useANE && !s.useExtra && !s.useSensors {
+            Toggle("马达连续震动", isOn: $s.useMotor)
+            if s.useMotor {
+                Text("震动马达满强度一直震，App 在前台时才会震（系统规定）。马达本身耗电不大，主要是凑齐所有能发热的部件。会让设备在桌上移动，无人值守时放稳。iPad 没有马达，会显示「没有马达」。")
+                    .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !s.useCPU && !s.useGPU && !s.useANE && !s.useExtra && !s.useSensors && !s.useMotor {
                 Text("负载全关就是对照组：只亮屏，不加负载。").font(.footnote).foregroundStyle(Color.soft)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

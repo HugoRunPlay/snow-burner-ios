@@ -10,6 +10,7 @@ final class Heater: ObservableObject {
     @AppStorage("cpu") var useCPU = true
     @AppStorage("ane") var useANE = true
     @AppStorage("sensors") var useSensors = true // started by the view, see SensorLoad
+    @AppStorage("motor") var useMotor = true // started by the view, see MotorLoad
     @AppStorage("minutes") var minutes = 10 // 0 = never stop automatically
 
     @Published private(set) var running = false
@@ -42,11 +43,11 @@ final class Heater: ObservableObject {
     }
 
     var modeName: String {
-        [useCPU ? "CPU" : nil, useANE ? "神经引擎" : nil, useSensors ? "传感器" : nil].compactMap { $0 }.joined(separator: " + ")
+        [useCPU ? "CPU" : nil, useANE ? "神经引擎" : nil, useSensors ? "传感器" : nil, useMotor ? "马达" : nil].compactMap { $0 }.joined(separator: " + ")
     }
 
     func start() {
-        guard !running, useCPU || useANE || useSensors else { return }
+        guard !running, useCPU || useANE || useSensors || useMotor else { return }
         read()
         began = Date(); limit = minutes * 60; shownSeconds = limit
         startBattery = battery; lowest = nil; firstLow = nil; lastLow = nil

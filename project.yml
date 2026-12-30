@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.9"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "2.10"
+    CURRENT_PROJECT_VERSION: "21"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   SnowBurner:
@@ -48,6 +48,7 @@ targets:
     sources:
       - path: SnowBurnerWatch
       - path: SnowBurner/Sensors.swift
+      - path: SnowBurner/Motor.swift
       - path: SnowBurner/Load.swift
       - path: SnowBurner/Benchmark.swift
       - path: SnowBurner/Snowfall.swift

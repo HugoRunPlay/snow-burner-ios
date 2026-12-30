@@ -8,6 +8,7 @@ An iOS app that loads the CPU, GPU, Neural Engine, screen, flash and camera at f
 - **Benchmark**: each unit runs alone at full load, scored in GFLOPS.
 - **Aging (burn-in)**: charge to 90%, full load down below 10%, recharge to 90%, repeat (each round ≈ one full battery cycle). Logs thermal throttling and real battery wear (health %, cycle count) when the install allows it.
 - **Sensors**: GPS and compass, motion sensors at top rate, barometer, a continuous Bluetooth scan and the microphone level, for extra heat; missing ones are skipped (no GPS on Wi-Fi iPads). Readings are shown, not stored; the CSV logs readings per second.
+- **Motor**: the vibration motor at full intensity, nonstop (Core Haptics on iPhone, back-to-back haptics on the watch). Off by default on iPhone, since a vibrating phone can walk off a desk. iOS plays haptics only in the foreground; iPads have no motor.
 - **Charger control**: a smart plug cuts and restores the charger during aging. Options: generic HTTP plug (Shelly, Tasmota), Tuya cloud, or Tuya LAN (local protocol 3.5, no cloud or account).
 
 ## Build

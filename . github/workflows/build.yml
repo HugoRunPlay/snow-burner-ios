@@ -1,0 +1,16 @@
+name: Build SnowBurner IPA
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: |
+          chmod +x build-ipa.sh
+          SNOWBURNER_NO_WATCH=1 ./build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnowBurner-IPA
+          path: build/SnowBurner.ipa
